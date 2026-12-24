@@ -9,6 +9,7 @@ from aiogram.enums import ChatAction
 from aiogram.filters import Command, CommandStart
 from aiogram.types import Message
 
+from bot import storage
 from bot.config import Config
 from bot.llm import LLMClient, LLMError
 from bot.prompts import ANSWER_SYSTEM, SUMMARY_SYSTEM
@@ -140,12 +141,29 @@ async def send_long(message: Message, text: str) -> None:
 async def ask_llm(
     message: Message, llm: LLMClient, config: Config, system_prompt: str, user_text: str
 ) -> None:
-    """Показывает «печатает», дёргает модель, отвечает (или сообщением об ошибке)."""
+    """Показывает «печатает», дёргает модель, логирует событие, отвечает (или сообщением об ошибке)."""
     await message.bot.send_chat_action(chat_id=message.chat.id, action=ChatAction.TYPING)
 
     max_chars = config.max_input_chars
     if len(user_text) > max_chars:
         user_text = user_text[:max_chars] + "\n…(входной текст обрезан)"
+
+    author = message.from_user
+    author_id = author.id if author else None
+    author_username = author.username if author else None
+    author_full_name = author.full_name if author else None
+    chat_type = message.chat.type
+
+    storage.log_event(
+        config.db_path,
+        direction="in",
+        chat_id=message.chat.id,
+        text=user_text,
+        user_id=author_id,
+        username=author_username,
+        full_name=author_full_name,
+        chat_type=chat_type,
+    )
 
     try:
         answer = await llm.chat(
@@ -159,6 +177,16 @@ async def ask_llm(
         return
 
     cleaned = clean_answer(answer)
+    storage.log_event(
+        config.db_path,
+        direction="out",
+        chat_id=message.chat.id,
+        text=cleaned or "",
+        user_id=author_id,
+        username=author_username,
+        full_name=author_full_name,
+        chat_type=chat_type,
+    )
     await send_long(message, cleaned or "Модель вернула пустой ответ.")
 
 

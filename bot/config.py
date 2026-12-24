@@ -1,8 +1,11 @@
 """Конфигурация бота из переменных окружения (.env)."""
 import os
 from dataclasses import dataclass
+from pathlib import Path
 
 from dotenv import load_dotenv
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 @dataclass(frozen=True)
@@ -12,6 +15,11 @@ class Config:
     llm_model: str
     llm_timeout: float
     max_input_chars: int
+    db_path: str
+    dashboard_password: str | None
+    dashboard_secret: str | None
+    dashboard_host: str
+    dashboard_port: int
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -24,4 +32,9 @@ class Config:
             llm_model=os.environ.get("LLM_MODEL", "qwen2.5-1.5b-instruct"),
             llm_timeout=float(os.environ.get("LLM_TIMEOUT", "180")),
             max_input_chars=int(os.environ.get("MAX_INPUT_CHARS", "8000")),
+            db_path=os.environ.get("DB_PATH", str(ROOT / "data" / "bot.db")),
+            dashboard_password=os.environ.get("DASHBOARD_PASSWORD"),
+            dashboard_secret=os.environ.get("DASHBOARD_SECRET"),
+            dashboard_host=os.environ.get("DASHBOARD_HOST", "127.0.0.1"),
+            dashboard_port=int(os.environ.get("DASHBOARD_PORT", "8090")),
         )

@@ -19,9 +19,12 @@ Apache 2.0, официально выкладываются в GGUF. На 4 vCPU
 
 ```
 Telegram ⇄ bot (aiogram 3, polling) ──HTTP──> llama.cpp server (OpenAI-совместимый API)
+                      │
+                      └─ пишет события ─> SQLite (data/bot.db) <─ читает ─ dashboard (FastAPI :8090, пароль)
 ```
 
 - Бот и инференс — отдельные процессы; бот ходит в `/v1/chat/completions`.
+- Бот логирует каждое сообщение/ответ в SQLite; дашборд читает этот лог (отдельный процесс, пароль).
 - Локально и на VPS один и тот же код: меняется только `LLM_BASE_URL` в `.env`.
 - llama.cpp: `--parallel 4` — слоты под одновременные запросы; `-c 8192` — контекст.
 - llama-server бинарник без авторизации → на VPS слушает `127.0.0.1`, наружу не торчит.
@@ -39,6 +42,9 @@ Telegram ⇄ bot (aiogram 3, polling) ──HTTP──> llama.cpp server (OpenAI
 | `bot/llm.py` | async-клиент OpenAI-совместимого API |
 | `bot/prompts.py` | системные промпты (суммаризация / ответ по делу) |
 | `bot/handlers.py` | `/start`, `/help`, `/sum`, ответы в личке |
+| `bot/storage.py` | SQLite-хранилище событий бота (лог для дашборда) |
+| `bot/dashboard.py` | веб-дашборд: логи с поллингом и паролем (FastAPI) |
+| `tests/` | unittest: `clean_answer`, `parse_sum_command`, `history_text`, `storage` |
 | `inference/setup_local.sh` | скачать GGUF-модель локально |
 | `inference/run_local.sh` | запустить llama-server локально |
 | `inference/setup_vps.sh` | собрать llama.cpp + скачать модель на VPS |
@@ -66,10 +72,34 @@ cp .env.example .env              # BOT_TOKEN можно оставить пус
 
 # 5. телеграм-бот (когда будет токен)
 .venv/bin/python -m bot.main
+
+# 6. веб-дашборд с логами (нужен DASHBOARD_PASSWORD/DASHBOARD_SECRET в .env)
+.venv/bin/python -m bot.dashboard    # -> http://127.0.0.1:8090
 ```
 
 В группе: у @BotFather выключить Group Privacy (`/setprivacy` → Disable), иначе бот
 не увидит сообщения для суммаризации (но команды и ответы на свои сообщения получит всегда).
+
+## Веб-дашборд (логи)
+
+Отдельный процесс (FastAPI + uvicorn) показывает события бота — кто и что написал,
+какой ответ дал — с автообновлением (поллинг каждые 3 с) и фильтром по юзеру
+(по имени, `@username` или id).
+
+```bash
+# пароль и секрет для входа (один раз, дописать в .env):
+.venv/bin/python -c "import secrets;print('DASHBOARD_PASSWORD='+secrets.token_urlsafe(18))"
+.venv/bin/python -c "import secrets;print('DASHBOARD_SECRET='+secrets.token_urlsafe(32))"
+
+.venv/bin/python -m bot.dashboard        # http://127.0.0.1:8090
+```
+
+- Вход по паролю (`DASHBOARD_PASSWORD`), сессия — подписанная cookie (`DASHBOARD_SECRET`).
+- Лог пишется ботом в SQLite (`DB_PATH`, по умолчанию `data/bot.db`); дашборд только читает.
+- По умолчанию слушает `127.0.0.1` (наружу не торчит). Для доступа извне — поставь
+  `DASHBOARD_HOST=0.0.0.0` и спрячь за reverse-proxy с HTTPS; без прокси наружу не выставлять.
+- Эндпоинты: `GET /` (дашборд), `GET /api/logs?user=&limit=` (JSON, поллинг),
+  `POST /login`, `GET /logout`, `GET /healthz`.
 
 ## Деплой на VPS
 

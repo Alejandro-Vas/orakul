@@ -4,6 +4,7 @@ import asyncio
 from aiogram import Bot, Dispatcher
 from aiogram.types import BotCommand
 
+from bot import storage
 from bot.config import Config
 from bot.handlers import load_history, router
 from bot.llm import LLMClient
@@ -18,6 +19,7 @@ async def main() -> None:
         )
 
     load_history()
+    storage.init_db(config.db_path)
     bot = Bot(token=config.bot_token)
     me = await bot.get_me()
     dp = Dispatcher()
