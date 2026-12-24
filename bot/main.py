@@ -5,7 +5,7 @@ from aiogram import Bot, Dispatcher
 from aiogram.types import BotCommand
 
 from bot.config import Config
-from bot.handlers import router
+from bot.handlers import load_history, router
 from bot.llm import LLMClient
 
 
@@ -17,11 +17,15 @@ async def main() -> None:
             "Для локальной отладки без бота: .venv/bin/python cli.py"
         )
 
+    load_history()
     bot = Bot(token=config.bot_token)
+    me = await bot.get_me()
     dp = Dispatcher()
     dp.workflow_data.update(
         {
             "config": config,
+            "me_id": me.id,
+            "me_username": me.username,
             "llm": LLMClient(
                 base_url=config.llm_base_url,
                 model=config.llm_model,
