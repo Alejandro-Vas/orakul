@@ -200,6 +200,11 @@ class DashboardTest(unittest.TestCase):
 
     def test_api_metrics_window_param(self):
         self.client.post("/login", data={"password": PASSWORD})
+        res = self.client.get("/api/metrics?minutes=5")
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertEqual(data["window_minutes"], 5)
+        self.assertEqual(data["bucket_seconds"], 60)
         res = self.client.get("/api/metrics?minutes=15")
         self.assertEqual(res.status_code, 200)
         data = res.json()

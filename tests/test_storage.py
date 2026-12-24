@@ -351,6 +351,8 @@ class MetricsTest(unittest.TestCase):
         self.assertIn("label", timeline[-1])
 
     def test_bucket_adapts_to_window(self):
+        metrics = storage.get_metrics(self.db, minutes=5)
+        self.assertEqual(metrics["bucket_seconds"], 60)
         metrics = storage.get_metrics(self.db, minutes=15)
         self.assertEqual(metrics["bucket_seconds"], 60)
         self.assertGreaterEqual(len(metrics["timeline"]), 15)
