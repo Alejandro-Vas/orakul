@@ -1,0 +1,46 @@
+"""Точка входа: конфигурация, команды бота, long polling."""
+import asyncio
+
+from aiogram import Bot, Dispatcher
+from aiogram.types import BotCommand
+
+from bot.config import Config
+from bot.handlers import router
+from bot.llm import LLMClient
+
+
+async def main() -> None:
+    config = Config.from_env()
+    if not config.bot_token:
+        raise SystemExit(
+            "Для Telegram-бота нужен BOT_TOKEN в .env. "
+            "Для локальной отладки без бота: .venv/bin/python cli.py"
+        )
+
+    bot = Bot(token=config.bot_token)
+    dp = Dispatcher()
+    dp.workflow_data.update(
+        {
+            "config": config,
+            "llm": LLMClient(
+                base_url=config.llm_base_url,
+                model=config.llm_model,
+                timeout=config.llm_timeout,
+            ),
+        }
+    )
+    dp.include_router(router)
+
+    await bot.set_my_commands(
+        [
+            BotCommand(command="start", description="что умею"),
+            BotCommand(command="sum", description="суммаризировать сообщение или текст"),
+            BotCommand(command="help", description="помощь"),
+        ]
+    )
+
+    await dp.start_polling(bot)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

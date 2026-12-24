@@ -1,0 +1,14 @@
+[Unit]
+Description=Orakul Telegram bot
+After=network.target orakul-llm.service
+Wants=orakul-llm.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/orakul
+ExecStart=/opt/orakul/.venv/bin/python -m bot.main
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
