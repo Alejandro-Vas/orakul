@@ -108,6 +108,130 @@ class StorageTest(unittest.TestCase):
         self.assertEqual(by_chat[2]["answer"]["text"], "ответ из чата 2")
 
 
+class DeleteEventTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = str(Path(self.tmp.name) / "del.db")
+        storage.init_db(self.db)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _seed(self, **kwargs):
+        defaults = dict(direction="in", chat_id=1, text="текст", user_id=1)
+        defaults.update(kwargs)
+        storage.log_event(self.db, **defaults)
+
+    def _ids(self):
+        conn = storage.connect(self.db)
+        try:
+            return [row["id"] for row in conn.execute("SELECT id FROM events ORDER BY id")]
+        finally:
+            conn.close()
+
+    def test_deletes_question_with_paired_answer(self):
+        self._seed(text="вопрос", msg_id=7)
+        self._seed(direction="out", text="ответ", msg_id=7, status="ok", duration_ms=10.0)
+        question_id = self._ids()[0]
+        deleted = storage.delete_event(self.db, question_id)
+        self.assertEqual(deleted, 2)
+        self.assertEqual(self._ids(), [])
+
+    def test_deletes_question_without_answer(self):
+        self._seed(text="вопрос", msg_id=7)
+        deleted = storage.delete_event(self.db, self._ids()[0])
+        self.assertEqual(deleted, 1)
+        self.assertEqual(self._ids(), [])
+
+    def test_deletes_answer_keeps_question(self):
+        self._seed(text="вопрос", msg_id=7)
+        self._seed(direction="out", text="ответ", msg_id=7, status="ok")
+        answer_id = self._ids()[1]
+        deleted = storage.delete_event(self.db, answer_id)
+        self.assertEqual(deleted, 1)
+        rows = storage.query_logs(self.db)
+        self.assertEqual(len(rows), 1)
+        self.assertIsNone(rows[0]["answer"])
+
+    def test_delete_missing_returns_zero(self):
+        self.assertEqual(storage.delete_event(self.db, 999), 0)
+
+
+class OrphanAnswerTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = str(Path(self.tmp.name) / "orphans.db")
+        storage.init_db(self.db)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _log_ago(self, seconds_ago: float, **kwargs):
+        defaults = dict(direction="in", chat_id=1, text="текст", user_id=1)
+        defaults.update(kwargs)
+        storage.log_event(self.db, **defaults)
+        conn = storage.connect(self.db)
+        try:
+            conn.execute(
+                "UPDATE events SET ts = ? WHERE id = (SELECT MAX(id) FROM events)",
+                (time.time() - seconds_ago,),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def test_old_pairing_by_time(self):
+        self._log_ago(120, text="вопрос без msg_id")
+        self._log_ago(
+            110, direction="out", text="ответ без msg_id", status="ok", duration_ms=10.0
+        )
+        rows = storage.query_logs(self.db)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["answer"]["text"], "ответ без msg_id")
+
+    def test_orphan_without_answer(self):
+        self._log_ago(120, text="на вопрос не ответили")
+        rows = storage.query_logs(self.db)
+        self.assertEqual(len(rows), 1)
+        self.assertIsNone(rows[0]["answer"])
+
+    def test_consumed_out_not_reused(self):
+        self._log_ago(120, text="новый вопрос", msg_id=7)
+        self._log_ago(
+            110, direction="out", text="его ответ", msg_id=7, status="ok"
+        )
+        self._log_ago(60, text="старый вопрос без msg_id")
+        rows = storage.query_logs(self.db)
+        by_text = {row["text"]: row for row in rows}
+        self.assertEqual(by_text["новый вопрос"]["answer"]["text"], "его ответ")
+        self.assertIsNone(by_text["старый вопрос без msg_id"]["answer"])
+
+    def test_lag_window_respected(self):
+        self._log_ago(700, text="древний вопрос")
+        self._log_ago(50, direction="out", text="свежий ответ", status="ok")
+        rows = storage.query_logs(self.db)
+        self.assertEqual(len(rows), 1)
+        self.assertIsNone(rows[0]["answer"])
+
+    def test_closest_question_wins(self):
+        self._log_ago(120, text="вопрос A")
+        self._log_ago(115, text="вопрос B")
+        self._log_ago(110, direction="out", text="один ответ", status="ok")
+        rows = storage.query_logs(self.db)
+        by_text = {row["text"]: row for row in rows}
+        self.assertIsNotNone(by_text["вопрос B"]["answer"])
+        self.assertIsNone(by_text["вопрос A"]["answer"])
+
+    def test_other_chat_not_paired(self):
+        self._log_ago(120, chat_id=1, text="вопрос из чата 1")
+        self._log_ago(
+            110, chat_id=2, direction="out", text="ответ из чата 2", status="ok"
+        )
+        rows = storage.query_logs(self.db)
+        self.assertEqual(len(rows), 1)
+        self.assertIsNone(rows[0]["answer"])
+
+
 class MetricsTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

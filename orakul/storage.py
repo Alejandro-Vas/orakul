@@ -106,6 +106,31 @@ def log_event(
         conn.close()
 
 
+def delete_event(db_path: str, event_id: int) -> int:
+    """Удаляет событие; для вопроса удаляет и связанный ответ. Возвращает число удалённых строк."""
+    conn = connect(db_path)
+    try:
+        row = conn.execute(
+            "SELECT direction, chat_id, msg_id FROM events WHERE id = ?", (event_id,)
+        ).fetchone()
+        if row is None:
+            return 0
+        cursor = conn.execute("DELETE FROM events WHERE id = ?", (event_id,))
+        deleted = cursor.rowcount
+        is_question = row["direction"] == "in"
+        has_link = row["msg_id"] is not None
+        if is_question and has_link:
+            cursor = conn.execute(
+                "DELETE FROM events WHERE direction = 'out' AND chat_id = ? AND msg_id = ?",
+                (row["chat_id"], row["msg_id"]),
+            )
+            deleted += cursor.rowcount
+        conn.commit()
+        return deleted
+    finally:
+        conn.close()
+
+
 def query_logs(
     db_path: str,
     *,
@@ -138,35 +163,81 @@ def query_logs(
         conn.close()
 
 
+ANSWER_LAG_SECONDS = 600
+
+
 def _attach_answers(conn: sqlite3.Connection, rows: list[dict]) -> None:
-    """Подвязывает к каждой строке ответ бота по паре (chat_id, msg_id)."""
+    """Подвязывает к каждой строке ответ бота: точная пара (chat_id, msg_id),
+    для старых записей без msg_id — ближайший ответ того же чата по времени."""
     for row in rows:
         row["answer"] = None
+    consumed_ids: set[int] = set()
     pairs = [
         (row["chat_id"], row["msg_id"]) for row in rows if row["msg_id"] is not None
     ]
-    if not pairs:
+    if pairs:
+        placeholders = ",".join("(?,?)" for _ in pairs)
+        flat = [value for pair in pairs for value in pair]
+        sql = (
+            "SELECT id, chat_id, msg_id, text, duration_ms, status FROM events "
+            "WHERE direction = 'out' AND (chat_id, msg_id) IN (VALUES "
+            + placeholders
+            + ")"
+        )
+        answers: dict[tuple[int, int], dict] = {}
+        for row in conn.execute(sql, flat).fetchall():
+            consumed_ids.add(row["id"])
+            answers[(row["chat_id"], row["msg_id"])] = {
+                "text": row["text"],
+                "duration_ms": row["duration_ms"],
+                "status": row["status"],
+            }
+        by_key = {(row["chat_id"], row["msg_id"]): row for row in rows}
+        for key, answer in answers.items():
+            row = by_key.get(key)
+            if row is not None:
+                row["answer"] = answer
+    orphans = [row for row in rows if row["msg_id"] is None]
+    _attach_orphans(conn, orphans, consumed_ids)
+
+
+def _attach_orphans(
+    conn: sqlite3.Connection, orphans: list[dict], consumed_ids: set[int]
+) -> None:
+    """Строки без msg_id: каждый свободный ответ привязывается к ближайшему
+    написанному раньше вопросу того же чата (не позже ANSWER_LAG_SECONDS)."""
+    if not orphans:
         return
-    placeholders = ",".join("(?,?)" for _ in pairs)
-    flat = [value for pair in pairs for value in pair]
+    chat_ids = sorted({row["chat_id"] for row in orphans})
+    min_ts = min(row["ts"] for row in orphans)
+    placeholders = ",".join("?" for _ in chat_ids)
     sql = (
-        "SELECT chat_id, msg_id, text, duration_ms, status FROM events "
-        "WHERE direction = 'out' AND (chat_id, msg_id) IN (VALUES "
-        + placeholders
-        + ")"
+        f"SELECT id, chat_id, ts, text, duration_ms, status FROM events "
+        f"WHERE direction = 'out' AND chat_id IN ({placeholders}) AND ts >= ?"
     )
-    answers: dict[tuple[int, int], dict] = {}
-    for row in conn.execute(sql, flat).fetchall():
-        answers[(row["chat_id"], row["msg_id"])] = {
-            "text": row["text"],
-            "duration_ms": row["duration_ms"],
-            "status": row["status"],
-        }
-    by_key = {(row["chat_id"], row["msg_id"]): row for row in rows}
-    for key, answer in answers.items():
-        row = by_key.get(key)
-        if row is not None:
-            row["answer"] = answer
+    out_rows = [dict(row) for row in conn.execute(sql, [*chat_ids, min_ts]).fetchall()]
+    available = [row for row in out_rows if row["id"] not in consumed_ids]
+    available.sort(key=lambda row: row["ts"])
+    for out in available:
+        best = None
+        best_lag = None
+        for row in orphans:
+            if row["chat_id"] != out["chat_id"] or row["answer"] is not None:
+                continue
+            lag = out["ts"] - row["ts"]
+            is_after = lag >= -1
+            within_lag = lag <= ANSWER_LAG_SECONDS
+            if not (is_after and within_lag):
+                continue
+            if best_lag is None or lag < best_lag:
+                best = row
+                best_lag = lag
+        if best is not None:
+            best["answer"] = {
+                "text": out["text"],
+                "duration_ms": out["duration_ms"],
+                "status": out["status"],
+            }
 
 
 def get_metrics(db_path: str, *, minutes: int = 1440) -> dict:

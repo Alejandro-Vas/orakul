@@ -29,14 +29,52 @@
     </table>
     <div id="status"></div>
   </main>
+  <div class="modal-overlay" id="modal" hidden>
+    <div class="modal">
+      <div class="modal-head">
+        <span>Подробности</span>
+        <button class="modal-close" id="modal-close" aria-label="Закрыть">×</button>
+      </div>
+      <div class="modal-body" id="modal-body"></div>
+    </div>
+  </div>
+  <div class="modal-overlay" id="confirm" hidden>
+    <div class="modal modal-sm">
+      <div class="modal-head">
+        <span>Удаление записи</span>
+        <button class="modal-close" id="confirm-close" aria-label="Закрыть">×</button>
+      </div>
+      <div class="modal-body">
+        <div id="confirm-text" class="confirm-text"></div>
+        <div class="confirm-actions">
+          <button class="btn-secondary" id="confirm-cancel">Отмена</button>
+          <button class="btn-danger" id="confirm-ok">Удалить</button>
+        </div>
+      </div>
+    </div>
+  </div>
   <script>
     const rowsEl = document.getElementById("rows");
     const filterEl = document.getElementById("filter");
     const autoEl = document.getElementById("auto");
     const statusEl = document.getElementById("status");
+    const modalEl = document.getElementById("modal");
+    const modalBodyEl = document.getElementById("modal-body");
     let logTimer = null;
-    let answers = {};
-    const expanded = new Set();
+    let rowsById = {};
+
+    const DETAIL_ICON =
+      '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" ' +
+      'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+      '<path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"></path>' +
+      '<circle cx="12" cy="12" r="3"></circle></svg>';
+    const DELETE_ICON =
+      '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" ' +
+      'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+      '<polyline points="3 6 5 6 21 6"></polyline>' +
+      '<path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>' +
+      '<line x1="10" y1="11" x2="10" y2="17"></line>' +
+      '<line x1="14" y1="11" x2="14" y2="17"></line></svg>';
 
     function esc(value) {
       return String(value == null ? "" : value)
@@ -60,17 +98,6 @@
       return who ? esc(who) : esc(row.user_id == null ? "—" : row.user_id);
     }
 
-    function answerRowHtml(id) {
-      const answer = answers[id];
-      if (!answer) return "";
-      const isError = answer.status === "error";
-      const badgeClass = isError ? "error" : "out";
-      const badgeText = (isError ? "ошибка" : "ответ") + (fmtMs(answer.duration_ms) ? " · " + fmtMs(answer.duration_ms) : "");
-      return '<tr class="answer-row"><td></td><td></td><td></td>' +
-        '<td colspan="2"><span class="badge ' + esc(badgeClass) + '">' + esc(badgeText) + "</span>" +
-        '<div class="answer-text">' + esc(answer.text || "") + "</div></td></tr>";
-    }
-
     async function loadLogs() {
       const user = filterEl.value.trim();
       const url = "/api/logs?limit=200&user=" + encodeURIComponent(user);
@@ -81,30 +108,26 @@
         const rows = data.logs || [];
         if (rows.length === 0) {
           rowsEl.innerHTML = "";
+          rowsById = {};
           statusEl.innerHTML = '<div class="empty">Нет записей' +
             (user ? " по фильтру «" + esc(user) + "»" : "") + "</div>";
           return;
         }
-        const nextAnswers = {};
+        const nextRowsById = {};
         let html = "";
         for (const r of rows) {
-          nextAnswers[r.id] = r.answer || null;
-          const hasAnswer = r.answer != null;
-          const button = hasAnswer
-            ? '<button class="ans-btn" data-id="' + r.id + '">' +
-              (expanded.has(r.id) ? "скрыть" : "ответ") + "</button>"
-            : "";
+          nextRowsById[r.id] = r;
           html += '<tr data-id="' + r.id + '">' +
             '<td class="t">' + esc(fmtTime(r.ts)) + "</td>" +
             "<td>" + userLabel(r) + "</td>" +
             '<td class="t">' + esc(r.chat_type || "") + " " + esc(r.chat_id) + "</td>" +
             '<td class="txt">' + esc(r.text || "") + "</td>" +
-            "<td>" + button + "</td></tr>";
-          if (hasAnswer && expanded.has(r.id)) {
-            html += answerRowHtml(r.id);
-          }
+            '<td class="actions"><button class="detail-btn" data-id="' + r.id + '" title="подробнее" ' +
+            'aria-label="подробнее">' + DETAIL_ICON + "</button>" +
+            '<button class="delete-btn" data-id="' + r.id + '" title="удалить" ' +
+            'aria-label="удалить">' + DELETE_ICON + "</button></td></tr>";
         }
-        answers = nextAnswers;
+        rowsById = nextRowsById;
         rowsEl.innerHTML = html;
         statusEl.textContent = "Вопросов: " + rows.length +
           " · обновлено " + new Date().toLocaleTimeString("ru-RU");
@@ -113,21 +136,110 @@
       }
     }
 
-    rowsEl.addEventListener("click", function (ev) {
-      const btn = ev.target.closest(".ans-btn");
-      if (!btn) return;
-      const id = Number(btn.dataset.id);
-      const tr = btn.closest("tr");
-      const next = tr.nextElementSibling;
-      const wasExpanded = expanded.has(id);
-      if (wasExpanded) {
-        expanded.delete(id);
-        if (next && next.classList.contains("answer-row")) next.remove();
+    function field(label, valueHtml) {
+      return '<div class="field"><span class="field-label">' + esc(label) + "</span>" +
+        '<span class="field-value">' + valueHtml + "</span></div>";
+    }
+
+    function answerBadge(answer) {
+      const isError = answer.status === "error";
+      const duration = fmtMs(answer.duration_ms);
+      const text = (isError ? "ошибка" : "ответ") + (duration ? " · " + duration : "");
+      return '<span class="badge ' + (isError ? "error" : "out") + '">' + esc(text) + "</span>";
+    }
+
+    function openModal(id) {
+      const row = rowsById[id];
+      if (!row) return;
+      const who = [row.full_name, row.username ? "@" + row.username : ""]
+        .filter(Boolean).join(" ") || "—";
+      let html = "";
+      html += field("Время", esc(fmtTime(row.ts)));
+      html += field("Юзер", esc(who) + ' <span class="muted">id ' +
+        esc(row.user_id == null ? "—" : row.user_id) + "</span>");
+      html += field("Чат", esc((row.chat_type || "") + " " + row.chat_id));
+      html += field("Вопрос", '<div class="modal-text">' + esc(row.text || "") + "</div>");
+      if (row.answer) {
+        html += field("Ответ", answerBadge(row.answer) +
+          '<div class="modal-text">' + esc(row.answer.text || "") + "</div>");
       } else {
-        expanded.add(id);
-        tr.insertAdjacentHTML("afterend", answerRowHtml(id));
+        html += field("Ответ", '<span class="muted">Бот не отвечал</span>');
       }
-      btn.textContent = wasExpanded ? "ответ" : "скрыть";
+      html += field("Событие", '<span class="muted">id ' + esc(row.id) +
+        (row.msg_id != null ? " · msg " + esc(row.msg_id) : "") + "</span>");
+      modalBodyEl.innerHTML = html;
+      modalEl.hidden = false;
+    }
+
+    function closeModal() {
+      modalEl.hidden = true;
+    }
+
+    const confirmEl = document.getElementById("confirm");
+    const confirmTextEl = document.getElementById("confirm-text");
+    let pendingDeleteId = null;
+
+    function truncate(text, max) {
+      const value = String(text || "");
+      return value.length > max ? value.slice(0, max) + "…" : value;
+    }
+
+    function openConfirm(id) {
+      const row = rowsById[id];
+      if (!row) return;
+      pendingDeleteId = id;
+      const withAnswer = row.answer ? " вместе с ответом бота" : "";
+      confirmTextEl.innerHTML =
+        "<p>Удалить запись" + esc(withAnswer) + "? Действие необратимо.</p>" +
+        '<div class="modal-text">' + esc(truncate(row.text, 200)) + "</div>";
+      confirmEl.hidden = false;
+    }
+
+    function closeConfirm() {
+      pendingDeleteId = null;
+      confirmEl.hidden = true;
+    }
+
+    async function deleteConfirmed() {
+      if (pendingDeleteId == null) return;
+      const id = pendingDeleteId;
+      try {
+        const res = await fetch("/api/logs/" + id, { method: "DELETE" });
+        if (res.status === 401) { location.href = "/login"; return; }
+        closeConfirm();
+        loadLogs();
+      } catch (err) {
+        confirmTextEl.innerHTML = "<p>Ошибка удаления: " + esc(err) + "</p>";
+      }
+    }
+
+    document.getElementById("confirm-ok").addEventListener("click", deleteConfirmed);
+    document.getElementById("confirm-cancel").addEventListener("click", closeConfirm);
+    document.getElementById("confirm-close").addEventListener("click", closeConfirm);
+    confirmEl.addEventListener("click", function (ev) {
+      if (ev.target === confirmEl) closeConfirm();
+    });
+
+    rowsEl.addEventListener("click", function (ev) {
+      const detailBtn = ev.target.closest(".detail-btn");
+      if (detailBtn) {
+        openModal(Number(detailBtn.dataset.id));
+        return;
+      }
+      const deleteBtn = ev.target.closest(".delete-btn");
+      if (deleteBtn) {
+        openConfirm(Number(deleteBtn.dataset.id));
+      }
+    });
+    modalEl.addEventListener("click", function (ev) {
+      if (ev.target === modalEl) closeModal();
+    });
+    document.getElementById("modal-close").addEventListener("click", closeModal);
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape") {
+        closeModal();
+        closeConfirm();
+      }
     });
 
     function scheduleLogs() {

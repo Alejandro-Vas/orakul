@@ -51,6 +51,16 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(res.status_code, 303)
         self.assertEqual(res.headers["location"], "/login")
 
+    def test_logs_page_with_session(self):
+        self.client.post("/login", data={"password": PASSWORD})
+        res = self.client.get("/")
+        self.assertEqual(res.status_code, 200)
+        self.assertIn("detail-btn", res.text)
+        self.assertIn("delete-btn", res.text)
+        self.assertIn("modal-overlay", res.text)
+        self.assertIn("Подробности", res.text)
+        self.assertIn("Удаление записи", res.text)
+
     def test_metrics_page_requires_login(self):
         res = self.client.get("/metrics", follow_redirects=False)
         self.assertEqual(res.status_code, 303)
@@ -136,6 +146,40 @@ class DashboardTest(unittest.TestCase):
 
         res = self.client.get("/api/logs")
         self.assertEqual(res.status_code, 401)
+
+    def test_api_delete_unauthorized(self):
+        res = self.client.delete("/api/logs/1")
+        self.assertEqual(res.status_code, 401)
+
+    def test_api_delete_with_session(self):
+        storage.log_event(
+            self.db, direction="in", chat_id=1, text="вопрос", user_id=42, msg_id=7
+        )
+        storage.log_event(
+            self.db,
+            direction="out",
+            chat_id=1,
+            text="ответ",
+            user_id=42,
+            msg_id=7,
+            status="ok",
+        )
+        self.client.post("/login", data={"password": PASSWORD})
+        logs = self.client.get("/api/logs").json()["logs"]
+        self.assertEqual(len(logs), 1)
+        event_id = logs[0]["id"]
+
+        res = self.client.delete(f"/api/logs/{event_id}")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["deleted"], 2)
+
+        logs = self.client.get("/api/logs").json()["logs"]
+        self.assertEqual(logs, [])
+
+    def test_api_delete_not_found(self):
+        self.client.post("/login", data={"password": PASSWORD})
+        res = self.client.delete("/api/logs/999")
+        self.assertEqual(res.status_code, 404)
 
     def test_api_metrics_unauthorized(self):
         res = self.client.get("/api/metrics")

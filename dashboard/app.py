@@ -76,6 +76,15 @@ def create_app(config: Config) -> FastAPI:
         )
         return JSONResponse({"logs": logs})
 
+    @app.delete("/api/logs/{event_id}")
+    async def api_delete_log(request: Request, event_id: int):
+        if not is_authed(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        deleted = storage.delete_event(config.db_path, event_id)
+        if deleted == 0:
+            return JSONResponse({"error": "not found"}, status_code=404)
+        return JSONResponse({"deleted": deleted})
+
     @app.get("/api/metrics")
     async def api_metrics(request: Request, minutes: int = 1440):
         if not is_authed(request):
