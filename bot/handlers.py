@@ -98,10 +98,12 @@ def _elapsed_ms(since: float | None) -> float | None:
 
 
 async def send_thinking_notice(message: Message) -> Message | None:
-    """Шлёт заглушку «Оракул размышляет», чтобы юзер не ждал в тишине."""
+    """Шлёт заглушку «Оракул размышляет» ответом на сообщение, чтобы юзер не ждал в тишине."""
     try:
         return await message.bot.send_message(
-            chat_id=message.chat.id, text=random.choice(THINKING_NOTICES)
+            chat_id=message.chat.id,
+            text=random.choice(THINKING_NOTICES),
+            reply_to_message_id=message.message_id,
         )
     except TelegramAPIError:
         return None

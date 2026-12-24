@@ -16,6 +16,7 @@ from orakul.prompts import ANSWER_SYSTEM
 class FakeSentMessage:
     def __init__(self, text):
         self.text = text
+        self.kwargs = {}
         self.deleted = False
 
     async def delete(self):
@@ -31,6 +32,7 @@ class FakeBot:
 
     async def send_message(self, chat_id, text, **kwargs):
         sent = FakeSentMessage(text)
+        sent.kwargs = kwargs
         self.sent.append(sent)
         return sent
 
@@ -133,6 +135,7 @@ class AskLlmTest(unittest.TestCase):
         message = self._ask(FakeLLM(answer="ок"))
         self.assertEqual(len(message.bot.sent), 1)
         self.assertIn("Оракул", message.bot.sent[0].text)
+        self.assertEqual(message.bot.sent[0].kwargs.get("reply_to_message_id"), 100)
         self.assertTrue(message.bot.sent[0].deleted)
         self.assertEqual(message.answers, ["ок"])
 
