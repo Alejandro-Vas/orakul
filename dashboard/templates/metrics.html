@@ -14,6 +14,13 @@
       <a class="tab active" href="/metrics">Метрики</a>
     </nav>
     <div class="controls">
+      <div class="seg" id="window">
+        <button data-minutes="15">15м</button>
+        <button data-minutes="60">1ч</button>
+        <button data-minutes="180">3ч</button>
+        <button data-minutes="1440" class="active">24ч</button>
+        <button data-minutes="10080">7д</button>
+      </div>
       <span id="mupdated" class="muted"></span>
       <button id="refresh">Обновить</button>
       <a href="/logout">Выйти</a>
@@ -26,13 +33,6 @@
       <div class="panel">
         <div class="panel-head">
           <h2>Активность</h2>
-          <div class="seg" id="window">
-            <button data-minutes="15">15м</button>
-            <button data-minutes="60">1ч</button>
-            <button data-minutes="180">3ч</button>
-            <button data-minutes="1440" class="active">24ч</button>
-            <button data-minutes="10080">7д</button>
-          </div>
           <div class="legend">
             <span><i class="line in"></i>вход</span>
             <span><i class="line out"></i>ответ</span>
