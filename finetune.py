@@ -1,8 +1,7 @@
 """LoRA-файнтюн Qwen2.5 на датасете data/train.jsonl (локальный запуск, MPS/CPU).
 
 Запуск:
-    .venv/bin/python finetune.py                     # 0.5B, 2 эпохи (дефолт для 16 ГБ)
-    .venv/bin/python finetune.py --model-size 1.5B   # впритык по памяти, дольше
+    .venv/bin/python finetune.py                     # 1.5B, 2 эпохи (дефолт)
     .venv/bin/python finetune.py --epochs 3 --lr 1e-4
 
 Адаптеры сохраняются в out_lora/lora_adapters/.
@@ -19,7 +18,6 @@ ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "out_lora"
 
 MODEL_IDS = {
-    "0.5B": "Qwen/Qwen2.5-0.5B-Instruct",
     "1.5B": "Qwen/Qwen2.5-1.5B-Instruct",
 }
 
@@ -73,7 +71,7 @@ def load_base_model(model_id):
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="LoRA-файнтюн Qwen2.5")
-    parser.add_argument("--model-size", choices=sorted(MODEL_IDS), default="0.5B")
+    parser.add_argument("--model-size", choices=sorted(MODEL_IDS), default="1.5B")
     parser.add_argument("--data", default=str(ROOT / "data" / "train.jsonl"))
     parser.add_argument("--epochs", type=float, default=2.0)
     parser.add_argument("--lr", type=float, default=1.5e-4)

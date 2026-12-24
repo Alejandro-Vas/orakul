@@ -10,7 +10,6 @@
 | Роль | Модель | Размер (GGUF Q4_K_M) | RAM |
 | --- | --- | --- | --- |
 | Основная | `Qwen/Qwen2.5-1.5B-Instruct` | ~1.1 ГБ | ~2 ГБ |
-| Fallback для слабого VPS | `Qwen/Qwen2.5-0.5B-Instruct` | ~0.4 ГБ | ~1 ГБ |
 
 Почему Qwen2.5: лучшая русская среди ≤2B, 32k контекст (хватает для кусков чатов),
 Apache 2.0, официально выкладываются в GGUF. На 4 vCPU даёт ~10–20 tok/s — для бота достаточно.
@@ -115,8 +114,8 @@ sudo systemctl enable --now orakul-llm orakul-bot
 - Holdout 10–15% отложить, не обучаться на нём.
 
 ### Фаза 2 — файнтюн (LoRA)
-- Скрипт `finetune.py`, локально: MacBook Pro M2 Pro / 16 ГБ → дефолт
-  `Qwen2.5-0.5B-Instruct` (fp32, MPS или CPU). `--model-size 1.5B` — впритык по памяти.
+- Скрипт `finetune.py`, локально: MacBook Pro M2 Pro / 16 ГБ → `Qwen2.5-1.5B-Instruct`
+  (fp32, MPS, gradient checkpointing).
 - Гиперпараметры: `r=16`, `alpha=32`, `lr=1.5e-4`, 2–3 эпохи, `max_len=1024`,
   batch 1 × accumulation 8.
 - Если locally затянется — альтернатива: Colab/Kaggle (бесплатный T4) или аренда GPU.
@@ -140,4 +139,4 @@ sudo systemctl enable --now orakul-llm orakul-bot
   В модель стиль «зашивается» файнтюном на данных, написанных в этом стиле.
 - Модель на VPS своя (эксперимент), внешний API используется только как учитель для данных.
 - Учитель генерации данных: vLLM API `:130` (qwen3.8-27b); файнтюн локально (M2 Pro, 16 ГБ),
-  дефолт 0.5B. Внешнее железо не используется — только completions.
+  модель 1.5B. Внешнее железо не используется — только completions.

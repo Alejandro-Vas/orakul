@@ -3,7 +3,7 @@
 Цепочка: базовая модель + LoRA-адаптеры -> merge -> GGUF (f16) -> квант Q4_K_M.
 
 Запуск:
-    .venv/bin/python export_gguf.py                    # 0.5B, дефолтные пути
+    .venv/bin/python export_gguf.py                    # 1.5B, дефолтные пути
     .venv/bin/python export_gguf.py --model-size 1.5B
 
 Результат: models/orakul-<size>-q4_k_m.gguf
@@ -62,7 +62,7 @@ def quantize(gguf_path, quant_path):
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Экспорт LoRA в GGUF")
-    parser.add_argument("--model-size", choices=sorted(MODEL_IDS), default="0.5B")
+    parser.add_argument("--model-size", choices=sorted(MODEL_IDS), default="1.5B")
     parser.add_argument("--lora-dir", default=str(OUT / "lora_adapters"))
     args = parser.parse_args()
 
