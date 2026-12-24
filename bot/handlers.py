@@ -2,7 +2,7 @@
 import random
 import time
 
-from aiogram import F, Router
+from aiogram import Bot, F, Router
 from aiogram.enums import ChatAction
 from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command, CommandStart
@@ -53,6 +53,21 @@ THINKING_NOTICES = (
     "🐚 Оракул слушает ракушку — ракушка молчит и думает…",
     "🌩️ Оракул поджидает молнию озарения…",
     "🎩 Оракул достаёт из шляпы всё и сразу… но по частям…",
+    "🪄 Оракул взмахивает палочкой по токенам…",
+    "🌙 Оракул спрашивает Луну, но та тоже думает…",
+    "🧮 Оракул считает на абаксе — быстрее не выходит…",
+    "🎣 Оракул рыбачит в озере бессознательного…",
+    "🚀 Ответ уже на орбите — осталось притянуть…",
+    "🫖 Оракул заваривает чай для мыслей…",
+    "📯 Оракул трубит в рог вдохновения — эхо ещё в пути…",
+    "🦉 Сова Оракула примостилась и задумалась до глубины души…",
+    "🌋 Вулкан озарения просыпается… потихоньку…",
+    "🎻 Оракул настраивает струны смысла…",
+    "🐢 Мудрость приходит к терпеливым. Ты ждёшь правильно…",
+    "🔋 Оракул подзаряжается от созерцания вопроса…",
+    "🏗️ Оракул строит мост от вопроса к ответу…",
+    "🧳 Оракул аккуратно упаковывает смыслы…",
+    "🥷 Токены крадутся к ответу бесшумно…",
 )
 
 
@@ -113,10 +128,12 @@ def _elapsed_ms(since: float | None) -> float | None:
     return (time.time() - since) * 1000
 
 
-async def send_thinking_notice(message: Message) -> Message | None:
-    """Шлёт заглушку «Оракул размышляет» ответом на сообщение, чтобы юзер не ждал в тишине."""
+async def send_thinking_notice(message: Message, bot: Bot) -> Message | None:
+    """Шлёт заглушку «Оракул размышляет» ответом на сообщение, чтобы юзер не ждал в тишине.
+
+    Вызывается middleware сразу при постановке сообщения в очередь — до инференса."""
     try:
-        return await message.bot.send_message(
+        return await bot.send_message(
             chat_id=message.chat.id,
             text=random.choice(THINKING_NOTICES),
             reply_to_message_id=message.message_id,
@@ -143,13 +160,14 @@ async def ask_llm(
     user_text: str,
     queued_at: float | None = None,
 ) -> None:
-    """Показывает «печатает», шлёт заглушку «Оракул размышляет», дёргает модель,
-    логирует ответ с длительностью, отвечает и удаляет заглушку.
+    """Показывает «печатает», дёргает модель, логирует ответ с длительностью и отвечает.
+
+    Заглушку «Оракул размышляет» отправляет и удаляет middleware — до и после
+    вызова этого хендлера, поэтому здесь её нет.
 
     duration_ms — чистое время inference; total_ms — от поступления запроса
     (постановки в очередь) до готовности ответа."""
     await message.bot.send_chat_action(chat_id=message.chat.id, action=ChatAction.TYPING)
-    notice = await send_thinking_notice(message)
 
     max_chars = config.max_input_chars
     if len(user_text) > max_chars:
@@ -175,7 +193,6 @@ async def ask_llm(
             total_ms=_elapsed_ms(queued_at),
         )
         await message.answer(f"⚡ Модель не ответила: {exc}")
-        await delete_thinking_notice(notice)
         return
 
     duration_ms = (time.monotonic() - started) * 1000
@@ -190,7 +207,6 @@ async def ask_llm(
         total_ms=_elapsed_ms(queued_at),
     )
     await send_long(message, cleaned or "Модель вернула пустой ответ.")
-    await delete_thinking_notice(notice)
 
 
 @router.message(CommandStart())

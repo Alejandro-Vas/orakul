@@ -8,6 +8,9 @@ from typing import Any
 from aiogram import BaseMiddleware
 from aiogram.types import Message, TelegramObject
 
+from bot.gating import is_bot_mentioned, is_reply_to_bot
+from bot.handlers import delete_thinking_notice, send_thinking_notice
+
 logger = logging.getLogger(__name__)
 
 MAX_QUEUE_PER_USER = 20
@@ -78,22 +81,47 @@ class UserQueueMiddleware(BaseMiddleware):
         if author is None:
             return await handler(event, data)
 
+        bot = data.get("bot")
+        if bot is not None and self._should_send_notice(event, data):
+            data["thinking_notice"] = await send_thinking_notice(event, bot)
+
         queue = self._queues.setdefault(author.id, asyncio.Queue())
-        self._drop_oldest_if_full(author.id, queue)
+        await self._drop_oldest_if_full(author.id, queue)
         await queue.put((handler, event, data, time.time()))
         self._ensure_worker(author.id, queue)
         return None
 
-    def _drop_oldest_if_full(self, user_id: int, queue: asyncio.Queue) -> None:
+    def _should_send_notice(self, event: Message, data: dict[str, Any]) -> bool:
+        """Заглушка шлётся сразу при постановке в очередь, до инференса.
+
+        В личке — на весь текст и /sum; в группе — только если бота упомянули
+        или ответили на его сообщение (плюс /sum: на команду бот отвечает всегда).
+        Команды /start и /help заглушки не получают — они отвечают мгновенно."""
+        text = (event.text or "").strip()
+        if not text:
+            return False
+        if text.startswith("/"):
+            command = text[1:].split("@", 1)[0].split(" ", 1)[0].lower()
+            return command == "sum"
+        if event.chat.type == "private":
+            return True
+        me_id = data.get("me_id")
+        me_username = data.get("me_username")
+        if me_id is None or me_username is None:
+            return False
+        return is_reply_to_bot(event, me_id) or is_bot_mentioned(event, me_username)
+
+    async def _drop_oldest_if_full(self, user_id: int, queue: asyncio.Queue) -> None:
         is_full = queue.qsize() >= self._max_queue
         if not is_full:
             return
-        queue.get_nowait()
+        dropped_handler, _event, dropped_data, _queued_at = queue.get_nowait()
         logger.warning(
             "Очередь юзера %s переполнена (%s сообщений), самое старое отброшено",
             user_id,
             self._max_queue,
         )
+        await delete_thinking_notice(dropped_data.get("thinking_notice"))
 
     def _ensure_worker(self, user_id: int, queue: asyncio.Queue) -> None:
         worker = self._workers.get(user_id)
@@ -124,3 +152,4 @@ class UserQueueMiddleware(BaseMiddleware):
                 logger.exception("Ошибка обработки сообщения юзера %s", user_id)
             finally:
                 queue.task_done()
+                await delete_thinking_notice(data.get("thinking_notice"))

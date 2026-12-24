@@ -6,21 +6,11 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from bot.handlers import THINKING_NOTICES, ask_llm
+from bot.handlers import ask_llm
 from orakul import storage
 from orakul.config import Config
 from orakul.llm import LLMError
 from orakul.prompts import ANSWER_SYSTEM
-
-
-class FakeSentMessage:
-    def __init__(self, text):
-        self.text = text
-        self.kwargs = {}
-        self.deleted = False
-
-    async def delete(self):
-        self.deleted = True
 
 
 class FakeBot:
@@ -29,12 +19,6 @@ class FakeBot:
 
     async def send_chat_action(self, chat_id, action):
         pass
-
-    async def send_message(self, chat_id, text, **kwargs):
-        sent = FakeSentMessage(text)
-        sent.kwargs = kwargs
-        self.sent.append(sent)
-        return sent
 
 
 class FakeMessage:
@@ -129,21 +113,6 @@ class AskLlmTest(unittest.TestCase):
         self.assertEqual(answer["status"], "error")
         self.assertIn("сервер упал", answer["text"])
         self.assertEqual(message.answers, ["⚡ Модель не ответила: сервер упал"])
-
-    def test_sends_thinking_notice_and_deletes_after_answer(self):
-        self._seed_question()
-        message = self._ask(FakeLLM(answer="ок"))
-        self.assertEqual(len(message.bot.sent), 1)
-        self.assertIn(message.bot.sent[0].text, THINKING_NOTICES)
-        self.assertEqual(message.bot.sent[0].kwargs.get("reply_to_message_id"), 100)
-        self.assertTrue(message.bot.sent[0].deleted)
-        self.assertEqual(message.answers, ["ок"])
-
-    def test_deletes_thinking_notice_on_model_error(self):
-        self._seed_question()
-        message = self._ask(FakeLLM(error=LLMError("упал")))
-        self.assertEqual(len(message.bot.sent), 1)
-        self.assertTrue(message.bot.sent[0].deleted)
 
     def test_truncates_long_input(self):
         llm = FakeLLM(answer="ок")

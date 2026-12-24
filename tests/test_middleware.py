@@ -3,19 +3,27 @@ import asyncio
 import time
 import unittest
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 from aiogram.types import Chat, Message, User
 
+from bot.handlers import THINKING_NOTICES
 from bot.middleware import UserQueueMiddleware
 
 
-def make_message(user_id: int, text: str = "привет") -> Message:
+def make_message(
+    user_id: int,
+    text: str = "привет",
+    chat: Chat | None = None,
+    reply_to_message: Message | None = None,
+) -> Message:
     return Message(
         message_id=user_id,
         date=datetime.now(timezone.utc),
-        chat=Chat(id=user_id, type="private"),
+        chat=chat or Chat(id=user_id, type="private"),
         from_user=User(id=user_id, is_bot=False, first_name="Test"),
         text=text,
+        reply_to_message=reply_to_message,
     )
 
 
@@ -169,6 +177,162 @@ class UserQueueMiddlewareTest(unittest.IsolatedAsyncioTestCase):
         done = await self._wait_until(lambda: finished == 3)
         self.assertTrue(done)
         self.assertEqual(max_active, 1)
+
+
+class NoticeBot:
+    """Фейковый бот: записывает отправленные заглушки и позволяет их «удалять»."""
+
+    def __init__(self):
+        self.sent = []
+
+    async def send_message(self, chat_id, text, **kwargs):
+        sent = SimpleNamespace(text=text, kwargs=kwargs, deleted=False)
+
+        async def _delete():
+            sent.deleted = True
+
+        sent.delete = _delete
+        self.sent.append(sent)
+        return sent
+
+
+class ThinkingNoticeTest(unittest.IsolatedAsyncioTestCase):
+    """Заглушка «Оракул размышляет» шлётся сразу при постановке в очередь
+    и удаляется после обработки (успех, ошибка или дроп из переполненной очереди)."""
+
+    async def _wait_until(self, predicate, attempts=400):
+        for _ in range(attempts):
+            if predicate():
+                return True
+            await asyncio.sleep(0.005)
+        return False
+
+    def _middleware(self, **options):
+        defaults = {
+            "max_concurrent": 4,
+            "rate_limit_seconds": 0,
+            "rate_limit_burst": 3,
+        }
+        defaults.update(options)
+        return UserQueueMiddleware(**defaults)
+
+    async def test_private_message_gets_notice_on_enqueue(self):
+        bot = NoticeBot()
+        middleware = self._middleware()
+        data = {"bot": bot}
+
+        async def handler(event, data):
+            pass
+
+        await middleware(handler, make_message(1, "привет"), data)
+        self.assertEqual(len(bot.sent), 1)
+        self.assertIn(bot.sent[0].text, THINKING_NOTICES)
+        self.assertEqual(bot.sent[0].kwargs.get("reply_to_message_id"), 1)
+        self.assertIn("thinking_notice", data)
+
+    async def test_notice_removed_after_processing(self):
+        bot = NoticeBot()
+        middleware = self._middleware()
+        data = {"bot": bot}
+
+        async def handler(event, data):
+            pass
+
+        await middleware(handler, make_message(1, "привет"), data)
+        notice = data["thinking_notice"]
+        done = await self._wait_until(lambda: notice.deleted)
+        self.assertTrue(done)
+
+    async def test_notice_removed_on_handler_error(self):
+        bot = NoticeBot()
+        middleware = self._middleware(max_concurrent=1)
+        data = {"bot": bot}
+
+        async def failing_handler(event, data):
+            raise RuntimeError("boom")
+
+        with self.assertLogs("bot.middleware", level="ERROR"):
+            await middleware(failing_handler, make_message(1, "плохой"), data)
+            notice = data["thinking_notice"]
+            done = await self._wait_until(lambda: notice.deleted)
+        self.assertTrue(done)
+        self.assertTrue(notice.deleted)
+
+    async def test_notice_removed_when_dropped_from_full_queue(self):
+        bot = NoticeBot()
+        gate = asyncio.Event()
+        processed: list[str] = []
+
+        async def blocking_handler(event, data):
+            await gate.wait()
+            processed.append(event.text)
+
+        middleware = self._middleware(max_concurrent=1, max_queue_per_user=2)
+        await middleware(blocking_handler, make_message(1, "m1"), {"bot": bot})
+        taken = await self._wait_until(lambda: middleware._queues[1].empty())
+        self.assertTrue(taken)
+
+        second_data = {"bot": bot}
+        await middleware(blocking_handler, make_message(1, "m2"), second_data)
+        dropped_notice = second_data["thinking_notice"]
+        await middleware(blocking_handler, make_message(1, "m3"), {"bot": bot})
+        await middleware(blocking_handler, make_message(1, "m4"), {"bot": bot})
+        gate.set()
+        done = await self._wait_until(lambda: len(processed) == 3)
+        self.assertTrue(done)
+        self.assertEqual(processed, ["m1", "m3", "m4"])
+        self.assertTrue(dropped_notice.deleted)
+
+    async def test_commands_other_than_sum_get_no_notice(self):
+        bot = NoticeBot()
+        middleware = self._middleware()
+
+        async def handler(event, data):
+            pass
+
+        for text in ("/start", "/help", "/unknown"):
+            await middleware(handler, make_message(1, text), {"bot": bot})
+        self.assertEqual(bot.sent, [])
+
+    async def test_sum_gets_notice_in_private_and_group(self):
+        bot = NoticeBot()
+        middleware = self._middleware()
+
+        async def handler(event, data):
+            pass
+
+        await middleware(handler, make_message(1, "/sum"), {"bot": bot})
+        group_chat = Chat(id=-5, type="supergroup")
+        await middleware(handler, make_message(1, "/sum", chat=group_chat), {"bot": bot})
+        self.assertEqual(len(bot.sent), 2)
+
+    async def test_group_notice_only_on_mention_or_reply(self):
+        bot = NoticeBot()
+        middleware = self._middleware()
+        data = {"bot": bot, "me_id": 7, "me_username": "ora_bot"}
+
+        async def handler(event, data):
+            pass
+
+        group_chat = Chat(id=-5, type="supergroup")
+        plain = make_message(1, "болтовня без упоминания", chat=group_chat)
+        await middleware(handler, plain, data)
+        self.assertEqual(bot.sent, [])
+
+        mentioned = make_message(1, "@ora_bot ответь", chat=group_chat)
+        await middleware(handler, mentioned, data)
+        self.assertEqual(len(bot.sent), 1)
+
+        replied = Message(
+            message_id=2,
+            date=datetime.now(timezone.utc),
+            chat=group_chat,
+            from_user=User(id=7, is_bot=True, first_name="Ora"),
+            text="прошлое сообщение бота",
+        )
+        reply = make_message(1, "ок", chat=group_chat, reply_to_message=replied)
+        await middleware(handler, reply, data)
+        self.assertEqual(len(bot.sent), 2)
 
 
 if __name__ == "__main__":
