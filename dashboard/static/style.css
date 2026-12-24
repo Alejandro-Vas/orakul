@@ -33,6 +33,12 @@ h2 { margin:0 0 10px; font-size:13px; text-transform:uppercase;
 .panel-head { display:flex; align-items:center; justify-content:space-between;
               gap:10px; flex-wrap:wrap; margin-bottom:10px; }
 .panel-head h2 { margin:0; }
+.seg { display:flex; gap:2px; background:#0d1117; border:1px solid #30363d;
+       border-radius:8px; padding:2px; }
+.seg button { padding:4px 10px; border:0; border-radius:6px; background:transparent;
+       color:#8b949e; font-size:12px; font-weight:600; cursor:pointer; }
+.seg button:hover { color:#e6edf3; background:#21262d; }
+.seg button.active { background:#21262d; color:#e6edf3; }
 .legend { display:flex; gap:14px; color:#8b949e; font-size:12px; }
 .legend .dot { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:5px; }
 .dot.in { background:#58a6ff; }

@@ -127,24 +127,40 @@ def query_logs(
         conn.close()
 
 
-def get_metrics(db_path: str, *, hours: int = 24) -> dict:
-    """Агрегаты для дашборда: итог за окно, почасовая активность, латентность, топ юзеров."""
-    since = time.time() - hours * 3600
+def get_metrics(db_path: str, *, minutes: int = 1440) -> dict:
+    """Агрегаты для дашборда: итог за окно, активность по бакетам, латентность, топ юзеров."""
+    window_seconds = minutes * 60
+    since = time.time() - window_seconds
+    bucket_seconds = _pick_bucket_seconds(window_seconds)
     conn = connect(db_path)
     try:
         totals = _totals(conn, since)
-        timeline = _timeline(conn, since, hours)
+        timeline = _timeline(conn, since, bucket_seconds)
         latency = _latency(conn, since)
         top_users = _top_users(conn, since)
     finally:
         conn.close()
     return {
-        "window_hours": hours,
+        "window_minutes": minutes,
+        "bucket_seconds": bucket_seconds,
         "totals": totals,
         "timeline": timeline,
         "latency": latency,
         "top_users": top_users,
     }
+
+
+BUCKET_STEPS = (60, 300, 900, 3600, 43200, 86400)
+
+
+def _pick_bucket_seconds(window_seconds: float) -> int:
+    """Бакет под окно: не меньше 12 столбцов, самый крупный шаг из лестницы."""
+    max_step = window_seconds / 12
+    picked = BUCKET_STEPS[0]
+    for step in BUCKET_STEPS:
+        if step <= max_step:
+            picked = step
+    return picked
 
 
 def _totals(conn: sqlite3.Connection, since: float) -> dict:
@@ -161,33 +177,34 @@ def _totals(conn: sqlite3.Connection, since: float) -> dict:
     return dict(row)
 
 
-def _timeline(conn: sqlite3.Connection, since: float, hours: int) -> list[dict]:
+def _timeline(conn: sqlite3.Connection, since: float, bucket_seconds: int) -> list[dict]:
     rows = conn.execute(
-        "SELECT CAST(ts / 3600 AS INTEGER) * 3600 AS bucket, "
+        "SELECT CAST(ts / ? AS INTEGER) * ? AS bucket, "
         "COALESCE(SUM(direction = 'in'), 0) AS in_count, "
         "COALESCE(SUM(direction = 'out'), 0) AS out_count, "
         "COALESCE(SUM(status = 'error'), 0) AS error_count "
         "FROM events WHERE ts >= ? GROUP BY bucket ORDER BY bucket",
-        (since,),
+        (bucket_seconds, bucket_seconds, since),
     ).fetchall()
     by_bucket = {row["bucket"]: row for row in rows}
 
-    start_bucket = int(since / 3600) * 3600
-    end_bucket = int(time.time() / 3600) * 3600
+    date_format = "%d.%m %H:%M" if bucket_seconds >= 3600 else "%H:%M"
+    start_bucket = int(since / bucket_seconds) * bucket_seconds
+    end_bucket = int(time.time() / bucket_seconds) * bucket_seconds
     timeline = []
     bucket = start_bucket
     while bucket <= end_bucket:
         row = by_bucket.get(bucket)
         timeline.append(
             {
-                "hour": bucket,
-                "label": datetime.fromtimestamp(bucket).strftime("%d.%m %H:%M"),
+                "bucket": bucket,
+                "label": datetime.fromtimestamp(bucket).strftime(date_format),
                 "in": row["in_count"] if row else 0,
                 "out": row["out_count"] if row else 0,
                 "errors": row["error_count"] if row else 0,
             }
         )
-        bucket += 3600
+        bucket += bucket_seconds
     return timeline
 
 

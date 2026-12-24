@@ -117,11 +117,19 @@ class DashboardTest(unittest.TestCase):
         res = self.client.get("/api/metrics")
         self.assertEqual(res.status_code, 200)
         data = res.json()
-        self.assertEqual(data["window_hours"], 24)
+        self.assertEqual(data["window_minutes"], 1440)
         self.assertIn("totals", data)
         self.assertGreaterEqual(len(data["timeline"]), 24)
         self.assertIn("latency", data)
         self.assertIn("top_users", data)
+
+    def test_api_metrics_window_param(self):
+        self.client.post("/login", data={"password": PASSWORD})
+        res = self.client.get("/api/metrics?minutes=15")
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertEqual(data["window_minutes"], 15)
+        self.assertEqual(data["bucket_seconds"], 60)
 
 
 if __name__ == "__main__":

@@ -24,7 +24,14 @@
       <div class="cards" id="cards"></div>
       <div class="panel">
         <div class="panel-head">
-          <h2>Активность по часам</h2>
+          <h2>Активность</h2>
+          <div class="seg" id="window">
+            <button data-minutes="15">15м</button>
+            <button data-minutes="60">1ч</button>
+            <button data-minutes="180">3ч</button>
+            <button data-minutes="1440" class="active">24ч</button>
+            <button data-minutes="10080">7д</button>
+          </div>
           <div class="legend">
             <span><i class="dot in"></i>вход</span>
             <span><i class="dot out"></i>ответ</span>
@@ -159,7 +166,7 @@
 
     async function loadMetrics() {
       try {
-        const res = await fetch("/api/metrics?hours=24");
+        const res = await fetch("/api/metrics?minutes=" + windowMinutes);
         if (res.status === 401) { location.href = "/login"; return; }
         const data = await res.json();
         renderCards(data.totals, data.latency);
@@ -172,7 +179,28 @@
       }
     }
 
+    const windowEl = document.getElementById("window");
+    const WINDOW_KEY = "orakul.metrics.window";
+    let windowMinutes = parseInt(localStorage.getItem(WINDOW_KEY) || "1440", 10);
+
+    function setActiveWindow() {
+      for (const btn of windowEl.querySelectorAll("button")) {
+        const isActive = Number(btn.dataset.minutes) === windowMinutes;
+        btn.classList.toggle("active", isActive);
+      }
+    }
+
+    windowEl.addEventListener("click", function (ev) {
+      const btn = ev.target.closest("button");
+      if (!btn) return;
+      windowMinutes = Number(btn.dataset.minutes);
+      localStorage.setItem(WINDOW_KEY, String(windowMinutes));
+      setActiveWindow();
+      loadMetrics();
+    });
+
     document.getElementById("refresh").addEventListener("click", loadMetrics);
+    setActiveWindow();
     loadMetrics();
     setInterval(loadMetrics, 10000);
   </script>

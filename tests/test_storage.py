@@ -121,15 +121,42 @@ class MetricsTest(unittest.TestCase):
         self.assertEqual(totals["chats"], 1)
 
     def test_timeline_covers_window(self):
-        timeline = storage.get_metrics(self.db, hours=24)["timeline"]
+        timeline = storage.get_metrics(self.db, minutes=1440)["timeline"]
         self.assertGreaterEqual(len(timeline), 24)
         self.assertLessEqual(len(timeline), 25)
         self.assertIn("label", timeline[-1])
 
+    def test_bucket_adapts_to_window(self):
+        metrics = storage.get_metrics(self.db, minutes=15)
+        self.assertEqual(metrics["bucket_seconds"], 60)
+        self.assertGreaterEqual(len(metrics["timeline"]), 15)
+        metrics = storage.get_metrics(self.db, minutes=60)
+        self.assertEqual(metrics["bucket_seconds"], 300)
+        metrics = storage.get_metrics(self.db, minutes=180)
+        self.assertEqual(metrics["bucket_seconds"], 900)
+        metrics = storage.get_metrics(self.db, minutes=10080)
+        self.assertEqual(metrics["bucket_seconds"], 43200)
+
+    def test_totals_respect_window(self):
+        conn = storage.connect(self.db)
+        try:
+            conn.execute(
+                "INSERT INTO events (ts, direction, chat_id, text) "
+                "VALUES (?, 'in', 1, 'старое')",
+                (time.time() - 7200,),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        narrow = storage.get_metrics(self.db, minutes=15)["totals"]
+        self.assertEqual(narrow["in_count"], 0)
+        wide = storage.get_metrics(self.db, minutes=1440)["totals"]
+        self.assertEqual(wide["in_count"], 1)
+
     def test_timeline_counts_current_hour(self):
         self._seed(direction="in", user_id=1)
         self._seed(direction="out", user_id=1, status="ok", duration_ms=10.0)
-        last = storage.get_metrics(self.db, hours=24)["timeline"][-1]
+        last = storage.get_metrics(self.db, minutes=1440)["timeline"][-1]
         self.assertEqual(last["in"], 1)
         self.assertEqual(last["out"], 1)
 
