@@ -29,6 +29,7 @@ class FakeMessage:
         self.message_id = 100
         self.chat = SimpleNamespace(id=1, type="private")
         self.from_user = SimpleNamespace(id=42, username="vasin", full_name="Александр В")
+        self.reply_to_message = None
         self.answers = []
         self.last_reply_markup = None
         self.edited = None

@@ -59,6 +59,15 @@ def set_level(user_id: int, level: str) -> None:
     save_wisdom()
 
 
+def step_up(user_id: int) -> str:
+    """Поднимает уровень на ступень вверх (не выше максимума), сохраняет и возвращает новый."""
+    order = list(WISDOM_LEVELS)
+    index = order.index(get_level(user_id))
+    next_level = order[min(index + 1, len(order) - 1)]
+    set_level(user_id, next_level)
+    return next_level
+
+
 def apply_wisdom(user_id: int | None, base_prompt: str) -> tuple[str, float]:
     """Базовый промпт + тон уровня → (промпт, температура) для llm.chat."""
     level = WISDOM_LEVELS[get_level(user_id)]

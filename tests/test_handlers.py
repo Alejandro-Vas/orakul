@@ -1,8 +1,14 @@
-"""Тесты хендлеров: parse_sum_command."""
+"""Тесты хендлеров: parse_sum_command и интро суммаризации."""
 import unittest
 from types import SimpleNamespace
 
-from bot.handlers import SUM_MAX, parse_sum_command
+from bot.handlers import (
+    SUM_MAX,
+    SUMMARY_INTROS,
+    _messages_word,
+    _summary_prefix,
+    parse_sum_command,
+)
 
 
 class ParseSumCommandTest(unittest.TestCase):
@@ -30,6 +36,35 @@ class ParseSumCommandTest(unittest.TestCase):
         replied = SimpleNamespace(text="исходный текст")
         msg = SimpleNamespace(text="/sum 500", reply_to_message=replied)
         self.assertEqual(parse_sum_command(msg), ("исходный текст", None))
+
+
+class SummaryIntroTest(unittest.TestCase):
+    def test_plural_one(self):
+        self.assertEqual(_messages_word(1), "сообщение")
+        self.assertEqual(_messages_word(21), "сообщение")
+        self.assertEqual(_messages_word(101), "сообщение")
+
+    def test_plural_few(self):
+        self.assertEqual(_messages_word(2), "сообщения")
+        self.assertEqual(_messages_word(3), "сообщения")
+        self.assertEqual(_messages_word(121), "сообщение")
+
+    def test_plural_many(self):
+        self.assertEqual(_messages_word(0), "сообщений")
+        self.assertEqual(_messages_word(5), "сообщений")
+        self.assertEqual(_messages_word(11), "сообщений")
+        self.assertEqual(_messages_word(100), "сообщений")
+
+    def test_prefix_without_count_is_empty(self):
+        self.assertEqual(_summary_prefix(None), "")
+
+    def test_prefix_signals_summary_and_count(self):
+        for count in (1, 3, 42, 100):
+            prefix = _summary_prefix(count)
+            intro = next(i for i in SUMMARY_INTROS if prefix.startswith(i))
+            self.assertIn(f"{count} {_messages_word(count)}:", prefix)
+            self.assertTrue(prefix.endswith(":\n\n"))
+            self.assertIn(intro, SUMMARY_INTROS)
 
 
 if __name__ == "__main__":

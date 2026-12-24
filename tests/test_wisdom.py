@@ -106,6 +106,33 @@ class OnWisdomCommandTest(unittest.TestCase):
         self.assertIn("хаотичный", message.answers[0])
 
 
+class StepUpWisdomTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.original_path = wisdom.WISDOM_PATH
+        wisdom.WISDOM_PATH = Path(self.tmp.name) / "wisdom.json"
+        wisdom.USER_WISDOM.clear()
+
+    def tearDown(self):
+        wisdom.WISDOM_PATH = self.original_path
+        wisdom.USER_WISDOM.clear()
+        self.tmp.cleanup()
+
+    def test_steps_up_from_default(self):
+        wisdom.step_up(42)
+        self.assertEqual(wisdom.get_level(42), "глубокий")
+
+    def test_steps_up_from_lowest(self):
+        wisdom.USER_WISDOM[42] = "игривый"
+        wisdom.step_up(42)
+        self.assertEqual(wisdom.get_level(42), "сбалансированный")
+
+    def test_stays_at_top(self):
+        wisdom.USER_WISDOM[42] = "глубокий"
+        wisdom.step_up(42)
+        self.assertEqual(wisdom.get_level(42), "глубокий")
+
+
 class FakeCallbackQuery:
     def __init__(self, data):
         self.data = data

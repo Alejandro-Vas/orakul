@@ -12,8 +12,16 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 from bot.cache import ResponseCache
 from bot.formatting import clean_answer, split_for_telegram
 from bot.gating import is_bot_mentioned, is_reply_to_bot
-from bot.history import add_to_history, history_text
-from bot.wisdom import WISDOM_LEVELS, apply_wisdom, get_level, levels_text, set_level
+from bot.history import add_to_history, history_count, history_text
+from bot.intents import detect_intents
+from bot.wisdom import (
+    WISDOM_LEVELS,
+    apply_wisdom,
+    get_level,
+    levels_text,
+    set_level,
+    step_up,
+)
 from orakul import storage
 from orakul.config import Config
 from orakul.llm import LLMClient, LLMError
@@ -142,6 +150,28 @@ THINKING_NOTICES = (
     "🛵 Курьер смысла мчит ответ — уже у двери, готовься…",
 )
 
+SUMMARY_INTROS = (
+    "🔮 Саммари чата от Оракула",
+    "📜 Саммари сообщений от Оракула",
+    "✨ Выжимка чата от Оракула",
+)
+
+
+def _messages_word(count: int) -> str:
+    """Русская плюрализация: 1 сообщение, 2 сообщения, 5 сообщений."""
+    if count % 10 == 1 and count % 100 != 11:
+        return "сообщение"
+    if 2 <= count % 10 <= 4 and (count % 100 < 10 or count % 100 >= 20):
+        return "сообщения"
+    return "сообщений"
+
+
+def _summary_prefix(count: int | None) -> str:
+    """Интро суммаризации: понятно, что это саммари, плюс число сообщений; пусто, если числа нет."""
+    if count is None:
+        return ""
+    return f"{random.choice(SUMMARY_INTROS)} — {count} {_messages_word(count)}:\n\n"
+
 
 def log_message_event(
     message: Message,
@@ -245,6 +275,7 @@ async def ask_llm(
     user_text: str,
     queued_at: float | None = None,
     temperature: float = 0.3,
+    prefix: str = "",
 ) -> None:
     """Показывает «печатает», дёргает модель, логирует ответ с длительностью и отвечает.
 
@@ -262,12 +293,12 @@ async def ask_llm(
                 message,
                 config,
                 "out",
-                cached,
+                prefix + cached,
                 duration_ms=0.0,
                 status="ok",
                 total_ms=_elapsed_ms(queued_at),
             )
-            await send_long(message, cached)
+            await send_long(message, prefix + cached)
             return
 
     await message.bot.send_chat_action(chat_id=message.chat.id, action=ChatAction.TYPING)
@@ -303,16 +334,17 @@ async def ask_llm(
     cleaned = clean_answer(answer)
     if author is not None and cleaned:
         RESPONSE_CACHE.set(author.id, system_prompt, cache_text, cleaned)
+    sent = prefix + cleaned if cleaned else "Модель вернула пустой ответ."
     log_message_event(
         message,
         config,
         "out",
-        cleaned or "",
+        sent,
         duration_ms=duration_ms,
         status="ok",
         total_ms=_elapsed_ms(queued_at),
     )
-    await send_long(message, cleaned or "Модель вернула пустой ответ.")
+    await send_long(message, sent)
 
 
 @router.message(CommandStart())
@@ -334,6 +366,50 @@ def wisdom_keyboard() -> InlineKeyboardMarkup:
         for name in WISDOM_LEVELS
     ]
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _summary_source(message: Message) -> tuple[str | None, int | None]:
+    """Источник для «суммаризуй» из свободного текста: ответ на сообщение или история чата (с числом сообщений)."""
+    replied = message.reply_to_message
+    if replied is not None and replied.text:
+        return replied.text, None
+    return (
+        history_text(message.chat.id, SUM_DEFAULT),
+        history_count(message.chat.id, SUM_DEFAULT),
+    )
+
+
+async def apply_intents(
+    message: Message,
+    llm: LLMClient,
+    config: Config,
+    wants_summary: bool,
+    wants_wisdom: bool,
+    queued_at: float | None = None,
+) -> None:
+    """Выполняет распознанные действия: поднять мудрость и/или суммаризовать."""
+    author = message.from_user
+    if wants_wisdom and author is not None:
+        level = step_up(author.id)
+        await message.answer(f"🧘 Моя мудрость: {level}. Применяю к ответам.")
+    if not wants_summary:
+        return
+    source, count = _summary_source(message)
+    if source is None:
+        await message.answer(
+            "🤔 Не нашёл, что суммаризировать: ответь на сообщение или напиши "
+            "в чат, где я копю историю."
+        )
+        return
+    await ask_llm(
+        message,
+        llm,
+        config,
+        SUMMARY_SYSTEM,
+        source,
+        queued_at=queued_at,
+        prefix=_summary_prefix(count),
+    )
 
 
 @router.message(Command("wisdom"))
@@ -385,9 +461,12 @@ async def on_summarize(
 ) -> None:
     log_message_event(message, config, "in", message.text or "")
     source, count = parse_sum_command(message)
+    history_total = None
     if source is None:
         limit = count if count is not None else SUM_DEFAULT
         source = history_text(message.chat.id, limit)
+        if source is not None:
+            history_total = history_count(message.chat.id, limit)
     if source is None:
         await message.answer(
             "🤔 Не нашёл, что суммаризировать.\n"
@@ -395,7 +474,15 @@ async def on_summarize(
             "или /sum — возьму последние 100 сообщений истории (/sum 500 — последние 500, максимум 1000)."
         )
         return
-    await ask_llm(message, llm, config, SUMMARY_SYSTEM, source, queued_at=queued_at)
+    await ask_llm(
+        message,
+        llm,
+        config,
+        SUMMARY_SYSTEM,
+        source,
+        queued_at=queued_at,
+        prefix=_summary_prefix(history_total),
+    )
 
 
 @router.message(F.text & ~F.text.startswith("/"))
@@ -407,24 +494,27 @@ async def on_plain_text(
     me_username: str,
     queued_at: float | None = None,
 ) -> None:
-    """Свободный текст: пишем в БД и историю; отвечаем в личке, в группе — по упоминанию или на ответ."""
-    add_to_history(message)
-    log_message_event(message, config, "in", message.text or "")
+    """Свободный текст: пишем в БД; в историю — если не распознано действие. Отвечаем в личке, в группе — по упоминанию или на ответ."""
+    text = message.text or ""
+    wants_summary, wants_wisdom = detect_intents(text)
+    has_intents = wants_summary or wants_wisdom
+    if not has_intents:
+        add_to_history(message)
+    log_message_event(message, config, "in", text)
     is_private = message.chat.type == "private"
     is_reply = is_reply_to_bot(message, me_id)
     is_mention = is_bot_mentioned(message, me_username)
     should_reply = is_private or is_reply or is_mention
     if not should_reply:
         return
+    if has_intents:
+        await apply_intents(
+            message, llm, config, wants_summary, wants_wisdom, queued_at=queued_at
+        )
+        return
     author = message.from_user
     author_id = author.id if author is not None else None
     system_prompt, temperature = apply_wisdom(author_id, ANSWER_SYSTEM)
     await ask_llm(
-        message,
-        llm,
-        config,
-        system_prompt,
-        message.text or "",
-        queued_at=queued_at,
-        temperature=temperature,
+        message, llm, config, system_prompt, text, queued_at=queued_at, temperature=temperature
     )

@@ -50,3 +50,11 @@ def history_text(chat_id: int, limit: int) -> str | None:
     if not lines:
         return None
     return "\n".join(list(lines)[-limit:])
+
+
+def history_count(chat_id: int, limit: int) -> int:
+    """Сколько сообщений истории чата попало в выжимку (не больше limit)."""
+    lines = CHAT_HISTORY.get(chat_id)
+    if not lines:
+        return 0
+    return min(limit, len(lines))
