@@ -48,8 +48,6 @@ h2 { margin:0 0 10px; font-size:13px; text-transform:uppercase;
 .dot.err { background:#f85149; border-radius:50%; }
 .line.in { background:#58a6ff; }
 .line.out { background:#3fb950; }
-.line.model { background:#58a6ff; }
-.line.e2e { background:#d29922; }
 .columns { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
 @media (max-width:760px) { .columns { grid-template-columns:1fr; } }
 .lat-row { display:flex; justify-content:space-between; padding:6px 0;
