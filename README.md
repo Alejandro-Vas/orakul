@@ -38,6 +38,10 @@ Telegram ⇄ bot (aiogram 3, polling) ──HTTP──> llama.cpp server (OpenAI
   не ждёт токен-бакет, но не чаще одного в секунду на чат (in-memory, TTL в
   `bot/cache.py`). При 429 TelegramRetryAfter бот ждёт `retry_after` и повторяет —
   flood-control Telegram уважаем, статус «спам» не ловим.
+- «Мудрость» (`/wisdom`): персональная настройка юзера — именованные уровни
+  `игривый / сбалансированный / глубокий`. Уровень задаёт температуру и тон ответов
+  (`bot/wisdom.py`, хранится в `data/wisdom.json`, переживает рестарт); кеш учитывает
+  уровень в ключе. `/sum` не затрагивается — саммари остаются фактологическими.
 - llama-server бинарник без авторизации → на VPS слушает `127.0.0.1`, наружу не торчит.
 
 ## Структура
@@ -58,11 +62,12 @@ Telegram ⇄ bot (aiogram 3, polling) ──HTTP──> llama.cpp server (OpenAI
 | `orakul/models.py` | SQLAlchemy-модель таблицы `events` — источник схемы для Alembic |
 | `alembic.ini`, `migrations/` | Alembic-миграции БД; накатываются при старте через `init_db` |
 | `bot/main.py` | точка входа бота: polling, регистрация команд |
-| `bot/handlers.py` | `/start`, `/help`, `/sum`, ответы в личке |
+| `bot/handlers.py` | `/start`, `/help`, `/sum`, `/wisdom`, ответы в личке |
 | `bot/history.py` | персистентная история чатов (JSON, переживает рестарт) |
 | `bot/formatting.py` | очистка ответа модели, разбивка под лимит Telegram |
 | `bot/gating.py` | решение «отвечать ли»: упоминание или ответ на сообщение бота |
 | `bot/cache.py` | кеш ответов в памяти: тот же юзер+запрос в пределах TTL — тот же ответ |
+| `bot/wisdom.py` | «мудрость» юзера: уровни игривый/сбалансированный/глубокий — температура и тон ответов (JSON на диске) |
 | `dashboard/app.py` | веб-дашборд: FastAPI, страницы и API логов |
 | `dashboard/auth.py` | пароль и сессионный доступ дашборда |
 | `dashboard/templates/` | HTML дашборда (вход, вкладки «Логи» и «Метрики») |

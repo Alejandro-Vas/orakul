@@ -15,6 +15,7 @@ from bot.handlers import (
     parse_sum_command,
     send_thinking_notice,
 )
+from bot.wisdom import apply_wisdom
 from orakul.prompts import ANSWER_SYSTEM, SUMMARY_SYSTEM
 
 logger = logging.getLogger(__name__)
@@ -107,7 +108,7 @@ class UserQueueMiddleware(BaseMiddleware):
 
         В личке — на весь текст и /sum; в группе — только если бота упомянули
         или ответили на его сообщение (плюс /sum: на команду бот отвечает всегда).
-        Команды /start и /help заглушки не получают — они отвечают мгновенно."""
+        Команды /start, /help и /wisdom заглушки не получают — они отвечают мгновенно."""
         text = (event.text or "").strip()
         if not text:
             return False
@@ -158,7 +159,7 @@ class UserQueueMiddleware(BaseMiddleware):
             prompt = SUMMARY_SYSTEM
             key_text = source
         else:
-            prompt = ANSWER_SYSTEM
+            prompt, _temperature = apply_wisdom(author.id, ANSWER_SYSTEM)
             key_text = text
         return RESPONSE_CACHE.get(author.id, prompt, key_text) is not None
 

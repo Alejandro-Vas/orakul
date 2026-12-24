@@ -40,6 +40,7 @@ class FakeLLM:
         self._answer = answer
         self._error = error
         self.last_user_content = None
+        self.last_temperature = None
         self.calls = 0
 
     async def chat(self, messages, **kwargs):
@@ -47,6 +48,7 @@ class FakeLLM:
             raise self._error
         self.calls += 1
         self.last_user_content = messages[-1]["content"]
+        self.last_temperature = kwargs.get("temperature")
         return self._answer
 
 
@@ -136,6 +138,15 @@ class AskLlmTest(unittest.TestCase):
         self._ask(llm, text="Привет?")
         self._ask(llm, text="привет?")
         self.assertEqual(llm.calls, 1)
+
+    def test_custom_temperature_reaches_llm(self):
+        llm = FakeLLM(answer="ок")
+        message = FakeMessage()
+        config = make_config(self.db)
+        asyncio.run(
+            ask_llm(message, llm, config, ANSWER_SYSTEM, "вопрос", temperature=0.6)
+        )
+        self.assertEqual(llm.last_temperature, 0.6)
 
     def test_answer_retries_on_retry_after(self):
         async def run():

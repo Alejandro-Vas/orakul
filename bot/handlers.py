@@ -13,6 +13,7 @@ from bot.cache import ResponseCache
 from bot.formatting import clean_answer, split_for_telegram
 from bot.gating import is_bot_mentioned, is_reply_to_bot
 from bot.history import add_to_history, history_text
+from bot.wisdom import WISDOM_LEVELS, apply_wisdom, get_level, levels_text, set_level
 from orakul import storage
 from orakul.config import Config
 from orakul.llm import LLMClient, LLMError
@@ -33,6 +34,7 @@ HELP_TEXT = (
     "— 🔢 /sum — суммаризировать последние 100 сообщений, которые я видел "
     "(/sum 500 — последние 500, максимум 1000);\n"
     "— ✍️ /sum <текст> — суммаризация текста;\n"
+    "— 🧘 /wisdom — моя мудрость: игривый · сбалансированный · глубокий;\n"
     "— 💬 в личке просто напиши вопрос — отвечу по делу.\n\n"
     "👥 В группе коплю историю; отвечаю, если меня упомянули или ответили на моё сообщение."
 )
@@ -242,6 +244,7 @@ async def ask_llm(
     system_prompt: str,
     user_text: str,
     queued_at: float | None = None,
+    temperature: float = 0.3,
 ) -> None:
     """Показывает «печатает», дёргает модель, логирует ответ с длительностью и отвечает.
 
@@ -279,7 +282,8 @@ async def ask_llm(
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_text},
-            ]
+            ],
+            temperature=temperature,
         )
     except LLMError as exc:
         duration_ms = (time.monotonic() - started) * 1000
@@ -323,6 +327,27 @@ async def on_help(message: Message, config: Config) -> None:
     await message.answer(HELP_TEXT)
 
 
+@router.message(Command("wisdom"))
+async def on_wisdom(message: Message, config: Config) -> None:
+    """Показывает текущий уровень мудрости или ставит новый: /wisdom [уровень]."""
+    log_message_event(message, config, "in", message.text or "")
+    author = message.from_user
+    if author is None:
+        await message.answer(levels_text())
+        return
+    _, _, args = (message.text or "").partition(" ")
+    level = args.strip().lower()
+    if level == "":
+        current = get_level(author.id)
+        await message.answer(f"🔮 Моя мудрость: {current}.\n{levels_text()}")
+        return
+    if level not in WISDOM_LEVELS:
+        await message.answer(f"⚡ Такой мудрости не знаю: «{level}».\n{levels_text()}")
+        return
+    set_level(author.id, level)
+    await message.answer(f"✨ Моя мудрость: {level}. Ответы изменятся со следующего вопроса.")
+
+
 @router.message(Command("sum"))
 async def on_summarize(
     message: Message,
@@ -363,6 +388,15 @@ async def on_plain_text(
     should_reply = is_private or is_reply or is_mention
     if not should_reply:
         return
+    author = message.from_user
+    author_id = author.id if author is not None else None
+    system_prompt, temperature = apply_wisdom(author_id, ANSWER_SYSTEM)
     await ask_llm(
-        message, llm, config, ANSWER_SYSTEM, message.text or "", queued_at=queued_at
+        message,
+        llm,
+        config,
+        system_prompt,
+        message.text or "",
+        queued_at=queued_at,
+        temperature=temperature,
     )

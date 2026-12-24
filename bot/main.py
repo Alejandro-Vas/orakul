@@ -7,6 +7,7 @@ from aiogram.types import BotCommand
 from bot.handlers import router
 from bot.history import load_history
 from bot.middleware import UserQueueMiddleware
+from bot.wisdom import load_wisdom
 from orakul import storage
 from orakul.config import Config
 from orakul.llm import LLMClient
@@ -21,6 +22,7 @@ async def main() -> None:
         )
 
     load_history()
+    load_wisdom()
     storage.init_db(config.db_path)
     bot = Bot(token=config.bot_token)
     me = await bot.get_me()
@@ -50,6 +52,7 @@ async def main() -> None:
         [
             BotCommand(command="start", description="что умею"),
             BotCommand(command="sum", description="суммаризировать сообщение или текст"),
+            BotCommand(command="wisdom", description="моя мудрость: игривый / сбалансированный / глубокий"),
             BotCommand(command="help", description="помощь"),
         ]
     )
