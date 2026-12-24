@@ -1,4 +1,4 @@
-"""Конфигурация бота из переменных окружения (.env)."""
+"""Конфигурация из переменных окружения (.env)."""
 import os
 from dataclasses import dataclass
 from pathlib import Path

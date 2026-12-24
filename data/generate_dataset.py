@@ -26,7 +26,7 @@ from dotenv import load_dotenv
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from bot.prompts import ANSWER_SYSTEM, SUMMARY_SYSTEM
+from orakul.prompts import ANSWER_SYSTEM, SUMMARY_SYSTEM
 
 load_dotenv(ROOT / ".env")
 

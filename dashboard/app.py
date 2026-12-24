@@ -1,0 +1,94 @@
+"""FastAPI-приложение дашборда: страницы, API логов, сессии."""
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from starlette.middleware.sessions import SessionMiddleware
+
+from dashboard.auth import check_password, is_authed
+from orakul import storage
+from orakul.config import Config
+
+TEMPLATE_DIR = Path(__file__).resolve().parent / "templates"
+
+
+def render(template_name: str) -> str:
+    """Читает HTML-шаблон из каталога templates/."""
+    return (TEMPLATE_DIR / template_name).read_text(encoding="utf-8")
+
+
+def create_app(config: Config) -> FastAPI:
+    app = FastAPI(title="Orakul Dashboard", docs_url=None, redoc_url=None)
+    app.add_middleware(
+        SessionMiddleware,
+        secret_key=config.dashboard_secret,
+        same_site="lax",
+        https_only=False,
+    )
+
+    @app.get("/healthz")
+    async def healthz() -> dict:
+        return {"ok": True}
+
+    @app.get("/login", response_class=HTMLResponse)
+    async def login_page(request: Request):
+        if is_authed(request):
+            return RedirectResponse("/", status_code=303)
+        return HTMLResponse(render("login.html"))
+
+    @app.post("/login")
+    async def login_submit(request: Request):
+        form = await request.form()
+        password = str(form.get("password", ""))
+        password_ok = check_password(password, config.dashboard_password or "")
+        if password_ok:
+            request.session["user"] = "admin"
+            return RedirectResponse("/", status_code=303)
+        return RedirectResponse("/login?e=1", status_code=303)
+
+    @app.get("/logout")
+    async def logout(request: Request):
+        request.session.clear()
+        return RedirectResponse("/login", status_code=303)
+
+    @app.get("/", response_class=HTMLResponse)
+    async def dashboard(request: Request):
+        if not is_authed(request):
+            return RedirectResponse("/login", status_code=303)
+        return HTMLResponse(render("index.html"))
+
+    @app.get("/api/logs")
+    async def api_logs(request: Request, user: str = "", limit: int = 200):
+        if not is_authed(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        bounded_limit = max(1, min(limit, 1000))
+        logs = storage.query_logs(
+            config.db_path, user_filter=user or None, limit=bounded_limit
+        )
+        return JSONResponse({"logs": logs})
+
+    return app
+
+
+def run() -> None:
+    import uvicorn
+
+    config = Config.from_env()
+    if not config.dashboard_password:
+        raise SystemExit(
+            "Для дашборда нужен DASHBOARD_PASSWORD в .env. "
+            'Сгенерируй: python -c "import secrets;print(secrets.token_urlsafe(18))"'
+        )
+    if not config.dashboard_secret:
+        raise SystemExit(
+            "Для дашборда нужен DASHBOARD_SECRET в .env. "
+            'Сгенерируй: python -c "import secrets;print(secrets.token_urlsafe(32))"'
+        )
+    storage.init_db(config.db_path)
+    app = create_app(config)
+    uvicorn.run(
+        app,
+        host=config.dashboard_host,
+        port=config.dashboard_port,
+        log_level="warning",
+    )

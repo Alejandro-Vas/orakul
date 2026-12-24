@@ -13,9 +13,9 @@ import asyncio
 import sys
 import time
 
-from bot.config import Config
-from bot.llm import LLMClient, LLMError
-from bot.prompts import ANSWER_SYSTEM, SUMMARY_SYSTEM
+from orakul.config import Config
+from orakul.llm import LLMClient, LLMError
+from orakul.prompts import ANSWER_SYSTEM, SUMMARY_SYSTEM
 
 BOLD = "\033[1m"
 DIM = "\033[2m"

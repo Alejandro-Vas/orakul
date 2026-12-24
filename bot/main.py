@@ -4,10 +4,11 @@ import asyncio
 from aiogram import Bot, Dispatcher
 from aiogram.types import BotCommand
 
-from bot import storage
-from bot.config import Config
-from bot.handlers import load_history, router
-from bot.llm import LLMClient
+from bot.handlers import router
+from bot.history import load_history
+from orakul import storage
+from orakul.config import Config
+from orakul.llm import LLMClient
 
 
 async def main() -> None:

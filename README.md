@@ -3,7 +3,7 @@
 Эксперимент: телеграм-бот «Оракул» на собственной малой модели.
 Тестируется локально, потом уезжает на недорогой VPS (CPU-only, несколько одновременных запросов).
 
-Задачи-кандидаты: суммаризация переписки, ответы по делу. Персону и поведение задаёт промпт (`bot/prompts.py`) — стиль можно менять без переобучения.
+Задачи-кандидаты: суммаризация переписки, ответы по делу. Персону и поведение задаёт промпт (`orakul/prompts.py`) — стиль можно менять без переобучения.
 
 ## Модель
 
@@ -31,20 +31,28 @@ Telegram ⇄ bot (aiogram 3, polling) ──HTTP──> llama.cpp server (OpenAI
 
 ## Структура
 
+Общее ядро `orakul/` (конфиг, промпты, LLM-клиент, хранилище) используют оба сервиса:
+телеграм-бот `bot/` и веб-дашборд `dashboard/`.
+
 | Файл | Назначение |
 | --- | --- |
 | `cli.py` | локальный чат без Telegram: вопросы, `/sum`, `/temp` |
 | `data/generate_dataset.py` | генерация датасета через учителя (vLLM API, :130) |
 | `finetune.py` | LoRA-файнтюн Qwen2.5, локально (MPS/CPU) |
 | `export_gguf.py` | merge LoRA → GGUF (f16) → квант Q4_K_M для llama-server |
-| `bot/main.py` | точка входа: polling, регистрация команд |
-| `bot/config.py` | конфиг из `.env` |
-| `bot/llm.py` | async-клиент OpenAI-совместимого API |
-| `bot/prompts.py` | системные промпты (суммаризация / ответ по делу) |
+| `orakul/config.py` | конфиг из `.env` |
+| `orakul/llm.py` | async-клиент OpenAI-совместимого API |
+| `orakul/prompts.py` | системные промпты (суммаризация / ответ по делу) |
+| `orakul/storage.py` | SQLite-хранилище событий бота (лог для дашборда) |
+| `bot/main.py` | точка входа бота: polling, регистрация команд |
 | `bot/handlers.py` | `/start`, `/help`, `/sum`, ответы в личке |
-| `bot/storage.py` | SQLite-хранилище событий бота (лог для дашборда) |
-| `bot/dashboard.py` | веб-дашборд: логи с поллингом и паролем (FastAPI) |
-| `tests/` | unittest: `clean_answer`, `parse_sum_command`, `history_text`, `storage` |
+| `bot/history.py` | персистентная история чатов (JSON, переживает рестарт) |
+| `bot/formatting.py` | очистка ответа модели, разбивка под лимит Telegram |
+| `bot/gating.py` | решение «отвечать ли»: упоминание или ответ на сообщение бота |
+| `dashboard/app.py` | веб-дашборд: FastAPI, страницы и API логов |
+| `dashboard/auth.py` | пароль и сессионный доступ дашборда |
+| `dashboard/templates/` | HTML дашборда (вход, таблица логов) |
+| `tests/` | unittest: хендлеры, история, форматирование, storage, дашборд |
 | `inference/setup_local.sh` | скачать GGUF-модель локально |
 | `inference/run_local.sh` | запустить llama-server локально |
 | `inference/setup_vps.sh` | собрать llama.cpp + скачать модель на VPS |
@@ -74,7 +82,7 @@ cp .env.example .env              # BOT_TOKEN можно оставить пус
 .venv/bin/python -m bot.main
 
 # 6. веб-дашборд с логами (нужен DASHBOARD_PASSWORD/DASHBOARD_SECRET в .env)
-.venv/bin/python -m bot.dashboard    # -> http://127.0.0.1:8090
+.venv/bin/python -m dashboard           # -> http://127.0.0.1:8090
 ```
 
 В группе: у @BotFather выключить Group Privacy (`/setprivacy` → Disable), иначе бот
@@ -91,7 +99,7 @@ cp .env.example .env              # BOT_TOKEN можно оставить пус
 .venv/bin/python -c "import secrets;print('DASHBOARD_PASSWORD='+secrets.token_urlsafe(18))"
 .venv/bin/python -c "import secrets;print('DASHBOARD_SECRET='+secrets.token_urlsafe(32))"
 
-.venv/bin/python -m bot.dashboard        # http://127.0.0.1:8090
+.venv/bin/python -m dashboard           # http://127.0.0.1:8090
 ```
 
 - Вход по паролю (`DASHBOARD_PASSWORD`), сессия — подписанная cookie (`DASHBOARD_SECRET`).
@@ -118,7 +126,7 @@ sudo systemctl enable --now orakul-llm orakul-bot
 **Главный принцип: не начинать с обучения.** Сначала замерить, где промпт-only реально слабый.
 
 ### Фаза 0 — baseline без обучения
-- Промпт + пара few-shot примеров в `bot/prompts.py`.
+- Промпт + пара few-shot примеров в `orakul/prompts.py`.
 - Собрать 20–50 тест-кейсов: реальные куски чатов + эталонные саммари руками.
 - Оценить вручную по шкале 1–5: достоверность (ничего не выдумано), полнота (суть передана), длина.
 - Записать результаты — это точка отсчёта.
@@ -165,7 +173,7 @@ sudo systemctl enable --now orakul-llm orakul-bot
 - Polling, не webhook: один код для локальной разработки и VPS, никакой публичной адресации.
 - Суммаризация — первая фича (самая измеримая); архитектура task-agnostic, вторая фича —
   ответы по делу (уже есть в личке).
-- Персона — с юмором; стиль крутится промптом (`bot/prompts.py`) без обучения.
+- Персона — с юмором; стиль крутится промптом (`orakul/prompts.py`) без обучения.
   В модель стиль «зашивается» файнтюном на данных, написанных в этом стиле.
 - Модель на VPS своя (эксперимент), внешний API используется только как учитель для данных.
 - Учитель генерации данных: vLLM API `:130` (qwen3.8-27b); файнтюн локально (M2 Pro, 16 ГБ),

@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from bot import storage
+from orakul import storage
 
 
 class StorageTest(unittest.TestCase):
