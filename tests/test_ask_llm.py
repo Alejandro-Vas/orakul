@@ -128,7 +128,7 @@ class AskLlmTest(unittest.TestCase):
         answer = rows[0]["answer"]
         self.assertEqual(answer["status"], "error")
         self.assertIn("сервер упал", answer["text"])
-        self.assertEqual(message.answers, ["Модель не ответила: сервер упал"])
+        self.assertEqual(message.answers, ["⚡ Модель не ответила: сервер упал"])
 
     def test_sends_thinking_notice_and_deletes_after_answer(self):
         self._seed_question()
