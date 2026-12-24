@@ -32,6 +32,13 @@ HELP_TEXT = (
     "👥 В группе коплю историю; отвечаю, если меня упомянули или ответили на моё сообщение."
 )
 
+ANSWER_PROMISES = (
+    "⏳ Оракул скоро даст ответ!",
+    "⏳ Оракул думает — ответ вот-вот!",
+    "⏳ Ответ уже формулируется, секунду…",
+    "⏳ Оракул почти готов — ответ близко!",
+)
+
 THINKING_NOTICES = (
     "🔮 Оракул размышляет над сутью вопроса…",
     "👂 Оракул внемлет всей сутью твоих слов…",
@@ -159,13 +166,15 @@ def _elapsed_ms(since: float | None) -> float | None:
 
 
 async def send_thinking_notice(message: Message, bot: Bot) -> Message | None:
-    """Шлёт заглушку «Оракул размышляет» ответом на сообщение, чтобы юзер не ждал в тишине.
+    """Шлёт заглушку ответом на сообщение, чтобы юзер не ждал в тишине.
 
-    Вызывается middleware сразу при постановке сообщения в очередь — до инференса."""
+    Первая строка прямо обещает ответ (статус «скоро будет»), вторая — случайная
+    шуточная строка. Вызывается middleware сразу при постановке в очередь."""
     try:
+        text = f"{random.choice(ANSWER_PROMISES)}\n{random.choice(THINKING_NOTICES)}"
         return await bot.send_message(
             chat_id=message.chat.id,
-            text=random.choice(THINKING_NOTICES),
+            text=text,
             reply_to_message_id=message.message_id,
         )
     except TelegramAPIError:
