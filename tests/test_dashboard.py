@@ -2,6 +2,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 from starlette.testclient import TestClient
 
@@ -14,9 +15,9 @@ PASSWORD = "test-password"
 SECRET = "test-secret"
 
 
-def make_config(db_path: str) -> Config:
+def make_config(db_path: str, bot_token: str | None = None) -> Config:
     return Config(
-        bot_token=None,
+        bot_token=bot_token,
         llm_base_url="http://127.0.0.1:9999",
         llm_model="test-model",
         llm_timeout=1.0,
@@ -263,6 +264,70 @@ class DashboardTest(unittest.TestCase):
         data = res.json()
         self.assertEqual(data["window_minutes"], 15)
         self.assertEqual(data["bucket_seconds"], 60)
+
+
+class SendTest(unittest.TestCase):
+    def setUp(self):
+        auth._failures.clear()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = str(Path(self.tmp.name) / "send.db")
+        storage.init_db(self.db)
+        self.client = TestClient(create_app(make_config(self.db, bot_token="123:token")))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def login(self):
+        self.client.post("/login", data={"password": PASSWORD})
+
+    def test_send_requires_session(self):
+        res = self.client.post("/api/send", json={"chat_id": "1", "text": "привет"})
+        self.assertEqual(res.status_code, 401)
+
+    def test_send_requires_fields(self):
+        self.login()
+        res = self.client.post("/api/send", json={"chat_id": "1", "text": "   "})
+        self.assertEqual(res.status_code, 400)
+        res = self.client.post("/api/send", json={"chat_id": "", "text": "привет"})
+        self.assertEqual(res.status_code, 400)
+
+    def test_send_rejects_long_text(self):
+        self.login()
+        res = self.client.post("/api/send", json={"chat_id": "1", "text": "x" * 4097})
+        self.assertEqual(res.status_code, 400)
+
+    def test_send_without_token(self):
+        client = TestClient(create_app(make_config(self.db)))
+        client.post("/login", data={"password": PASSWORD})
+        res = client.post("/api/send", json={"chat_id": "1", "text": "привет"})
+        self.assertEqual(res.status_code, 500)
+
+    def test_send_success(self):
+        self.login()
+        with patch(
+            "dashboard.app._tg_send_message", new=AsyncMock(return_value=(True, ""))
+        ) as send:
+            res = self.client.post(
+                "/api/send", json={"chat_id": "-100123", "text": "привет"}
+            )
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(res.json()["ok"])
+        send.assert_awaited_once()
+        args = send.await_args.args
+        self.assertEqual(args[1], "-100123")
+        self.assertEqual(args[2], "привет")
+
+    def test_send_tg_error(self):
+        self.login()
+        with patch(
+            "dashboard.app._tg_send_message",
+            new=AsyncMock(return_value=(False, "Bad Request: chat not found")),
+        ):
+            res = self.client.post(
+                "/api/send", json={"chat_id": "1", "text": "привет"}
+            )
+        self.assertEqual(res.status_code, 502)
+        self.assertIn("chat not found", res.json()["error"])
 
 
 if __name__ == "__main__":

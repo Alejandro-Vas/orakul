@@ -71,6 +71,14 @@ td.txt { max-width:640px; word-wrap:break-word; white-space:pre-wrap; }
        background:#161b22; color:#8b949e; cursor:pointer; margin-left:6px;
        display:inline-flex; align-items:center; }
 .delete-btn:hover { background:#21262d; color:#f85149; border-color:#f8514966; }
+.send-btn { padding:5px 8px; border:1px solid #30363d; border-radius:8px;
+       background:#161b22; color:#8b949e; cursor:pointer; margin-left:6px;
+       display:inline-flex; align-items:center; }
+.send-btn:hover { background:#21262d; color:#e6edf3; }
+#send textarea { width:100%; margin-top:12px; padding:8px 10px; border-radius:8px;
+       border:1px solid #30363d; background:#0d1117; color:#e6edf3;
+       font-family:inherit; font-size:14px; resize:vertical; }
+.send-error { margin-top:10px; color:#f85149; font-size:13px; }
 td.actions { white-space:nowrap; }
 .modal-sm { max-width:440px; }
 .confirm-text p { margin:0 0 8px; }

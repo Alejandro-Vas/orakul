@@ -1,6 +1,7 @@
 """FastAPI-приложение дашборда: страницы, API логов, сессии."""
 from pathlib import Path
 
+import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -19,6 +20,22 @@ from orakul.config import Config
 TEMPLATE_DIR = Path(__file__).resolve().parent / "templates"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 SESSION_MAX_AGE_SECONDS = 86400
+TELEGRAM_MAX_MESSAGE_LEN = 4096
+TG_API_TIMEOUT_SECONDS = 10.0
+
+
+async def _tg_send_message(config: Config, chat_id: str, text: str) -> tuple[bool, str]:
+    """Отправляет сообщение через Bot API; возвращает (успех, ошибка)."""
+    url = f"https://api.telegram.org/bot{config.bot_token}/sendMessage"
+    async with httpx.AsyncClient(timeout=TG_API_TIMEOUT_SECONDS) as client:
+        resp = await client.post(url, json={"chat_id": chat_id, "text": text})
+    try:
+        data = resp.json()
+    except ValueError:
+        return False, f"HTTP {resp.status_code}"
+    if data.get("ok"):
+        return True, ""
+    return False, str(data.get("description") or f"HTTP {resp.status_code}")
 
 
 def render(template_name: str) -> str:
@@ -102,6 +119,27 @@ def create_app(config: Config) -> FastAPI:
         if deleted == 0:
             return JSONResponse({"error": "not found"}, status_code=404)
         return JSONResponse({"deleted": deleted})
+
+    @app.post("/api/send")
+    async def api_send(request: Request):
+        if not is_authed(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        body = await request.json()
+        chat_id = str(body.get("chat_id") or "").strip()
+        text = str(body.get("text") or "").strip()
+        if not chat_id or not text:
+            return JSONResponse({"error": "chat_id и text обязательны"}, status_code=400)
+        if len(text) > TELEGRAM_MAX_MESSAGE_LEN:
+            return JSONResponse(
+                {"error": f"сообщение длиннее {TELEGRAM_MAX_MESSAGE_LEN} символов"},
+                status_code=400,
+            )
+        if not config.bot_token:
+            return JSONResponse({"error": "BOT_TOKEN не задан в .env"}, status_code=500)
+        ok, error = await _tg_send_message(config, chat_id, text)
+        if not ok:
+            return JSONResponse({"error": error}, status_code=502)
+        return JSONResponse({"ok": True})
 
     @app.get("/api/metrics")
     async def api_metrics(request: Request, minutes: int = 1440):

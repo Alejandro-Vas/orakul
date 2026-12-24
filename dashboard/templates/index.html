@@ -51,6 +51,24 @@
       <div class="modal-body" id="modal-body"></div>
     </div>
   </div>
+  <div class="modal-overlay" id="send" hidden>
+    <div class="modal modal-sm">
+      <div class="modal-head">
+        <span>Написать пользователю</span>
+        <button class="modal-close" id="send-close" aria-label="Закрыть">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="field"><span class="field-label">Чат</span>
+          <span class="field-value" id="send-chat"></span></div>
+        <textarea id="send-text" rows="4" placeholder="Текст сообщения"></textarea>
+        <div class="send-error" id="send-error" hidden></div>
+        <div class="confirm-actions">
+          <button class="btn-secondary" id="send-cancel">Отмена</button>
+          <button id="send-ok">Отправить</button>
+        </div>
+      </div>
+    </div>
+  </div>
   <div class="modal-overlay" id="confirm" hidden>
     <div class="modal modal-sm">
       <div class="modal-head">
@@ -96,6 +114,11 @@
       '<path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>' +
       '<line x1="10" y1="11" x2="10" y2="17"></line>' +
       '<line x1="14" y1="11" x2="14" y2="17"></line></svg>';
+    const SEND_ICON =
+      '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" ' +
+      'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+      '<line x1="22" y1="2" x2="11" y2="13"></line>' +
+      '<polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>';
 
     function esc(value) {
       return String(value == null ? "" : value)
@@ -162,6 +185,8 @@
             '<td class="txt">' + esc(r.text || "") + "</td>" +
             '<td class="actions"><button class="detail-btn" data-id="' + r.id + '" title="подробнее" ' +
             'aria-label="подробнее">' + DETAIL_ICON + "</button>" +
+            '<button class="send-btn" data-id="' + r.id + '" title="написать" ' +
+            'aria-label="написать">' + SEND_ICON + "</button>" +
             '<button class="delete-btn" data-id="' + r.id + '" title="удалить" ' +
             'aria-label="удалить">' + DELETE_ICON + "</button></td></tr>";
         }
@@ -262,10 +287,70 @@
       if (ev.target === confirmEl) closeConfirm();
     });
 
+    const sendEl = document.getElementById("send");
+    const sendChatEl = document.getElementById("send-chat");
+    const sendTextEl = document.getElementById("send-text");
+    const sendErrorEl = document.getElementById("send-error");
+    let pendingSendId = null;
+
+    function openSend(id) {
+      const row = rowsById[id];
+      if (!row) return;
+      pendingSendId = id;
+      sendChatEl.textContent = String(row.chat_id);
+      sendTextEl.value = "";
+      sendErrorEl.hidden = true;
+      sendEl.hidden = false;
+      sendTextEl.focus();
+    }
+
+    function closeSend() {
+      pendingSendId = null;
+      sendEl.hidden = true;
+    }
+
+    function showSendError(message) {
+      sendErrorEl.textContent = message;
+      sendErrorEl.hidden = false;
+    }
+
+    async function sendConfirmed() {
+      if (pendingSendId == null) return;
+      const row = rowsById[pendingSendId];
+      if (!row) { closeSend(); return; }
+      const text = sendTextEl.value.trim();
+      if (!text) return;
+      try {
+        const res = await fetch("/api/send", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ chat_id: String(row.chat_id), text: text }),
+        });
+        if (res.status === 401) { location.href = "/login"; return; }
+        const data = await res.json();
+        if (data.ok) { closeSend(); return; }
+        showSendError(data.error || "Ошибка отправки");
+      } catch (err) {
+        showSendError("Ошибка отправки: " + err);
+      }
+    }
+
+    document.getElementById("send-ok").addEventListener("click", sendConfirmed);
+    document.getElementById("send-cancel").addEventListener("click", closeSend);
+    document.getElementById("send-close").addEventListener("click", closeSend);
+    sendEl.addEventListener("click", function (ev) {
+      if (ev.target === sendEl) closeSend();
+    });
+
     rowsEl.addEventListener("click", function (ev) {
       const detailBtn = ev.target.closest(".detail-btn");
       if (detailBtn) {
         openModal(Number(detailBtn.dataset.id));
+        return;
+      }
+      const sendBtn = ev.target.closest(".send-btn");
+      if (sendBtn) {
+        openSend(Number(sendBtn.dataset.id));
         return;
       }
       const deleteBtn = ev.target.closest(".delete-btn");
@@ -281,6 +366,7 @@
       if (ev.key === "Escape") {
         closeModal();
         closeConfirm();
+        closeSend();
       }
     });
 
