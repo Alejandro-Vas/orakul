@@ -115,7 +115,7 @@ sudo systemctl enable --now orakul-llm orakul-bot
 
 ### Фаза 2 — файнтюн (LoRA)
 - Скрипт `finetune.py`, локально: MacBook Pro M2 Pro / 16 ГБ → `Qwen2.5-1.5B-Instruct`
-  (fp32, MPS, gradient checkpointing).
+  (bf16, MPS, gradient checkpointing).
 - Гиперпараметры: `r=16`, `alpha=32`, `lr=1.5e-4`, 2–3 эпохи, `max_len=1024`,
   batch 1 × accumulation 8.
 - Если locally затянется — альтернатива: Colab/Kaggle (бесплатный T4) или аренда GPU.

@@ -8,6 +8,7 @@
 """
 import argparse
 import json
+import time
 from pathlib import Path
 
 import torch
@@ -50,15 +51,27 @@ def build_example(messages, tokenizer, max_len):
 
 
 class ProgressLogger(TrainerCallback):
-    """Печатает понятный лог каждого шага обучения."""
+    """Печатает прогресс обучения с оценкой оставшихся шагов и времени."""
+
+    def on_train_begin(self, args, state, control, **_kwargs):
+        self._start = time.time()
+        self._start_step = state.global_step
 
     def on_log(self, args, state, control, logs=None, **_kwargs):
-        if logs and "loss" in logs:
-            print(
-                f"[шаг {state.global_step}/{state.max_steps}] "
-                f"loss={float(logs['loss']):.3f} | эпоха {state.epoch:.2f}",
-                flush=True,
-            )
+        if not logs or "loss" not in logs:
+            return
+        steps_done = state.global_step - self._start_step
+        remaining = state.max_steps - state.global_step
+        line = (
+            f"[шаг {state.global_step}/{state.max_steps}] "
+            f"loss={float(logs['loss']):.3f} | эпоха {state.epoch:.2f} | "
+            f"осталось {remaining} шагов"
+        )
+        if steps_done > 0:
+            speed = (time.time() - self._start) / steps_done
+            eta_min = speed * remaining / 60
+            line += f" | темп {speed:.0f} с/шаг | ETA {eta_min:.0f} мин"
+        print(line, flush=True)
 
     def on_train_end(self, args, state, control, **_kwargs):
         print("обучение завершено", flush=True)
@@ -66,7 +79,19 @@ class ProgressLogger(TrainerCallback):
 
 def load_base_model(model_id):
     model = AutoModelForCausalLM.from_pretrained(model_id)
-    return model.to(torch.float32)
+    return model.to(torch.bfloat16)
+
+
+def find_latest_checkpoint(output_dir):
+    checkpoints = list(Path(output_dir).glob("checkpoint-*"))
+    if not checkpoints:
+        return None
+
+    def step_of(path):
+        return int(path.name.rsplit("-", 1)[-1])
+
+    latest = max(checkpoints, key=step_of)
+    return str(latest)
 
 
 def main() -> None:
@@ -120,8 +145,11 @@ def main() -> None:
         gradient_accumulation_steps=args.accum,
         learning_rate=args.lr,
         logging_steps=1,
-        save_strategy="no",
+        save_strategy="steps",
+        save_steps=10,
+        save_total_limit=3,
         gradient_checkpointing=args.model_size == "1.5B",
+        disable_tqdm=True,
     )
 
     trainer = Trainer(
@@ -132,8 +160,11 @@ def main() -> None:
         callbacks=[ProgressLogger()],
     )
 
+    resume_path = find_latest_checkpoint(OUT)
+    if resume_path:
+        print(f"продолжаем с чекпоинта: {resume_path}", flush=True)
     print("начинаем обучение...", flush=True)
-    trainer.train()
+    trainer.train(resume_from_checkpoint=resume_path)
 
     model.save_pretrained(OUT / "lora_adapters")
     tokenizer.save_pretrained(OUT / "lora_adapters")
