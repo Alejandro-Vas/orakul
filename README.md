@@ -165,6 +165,10 @@ sudo systemctl enable --now orakul-llm orakul-dashboard orakul-bot
 0 4 * * 0 /путь/до/orakul/inference/rotate_logs.sh
 ```
 
+Локальные логи бота, дашборда и inference-сервера лежат в `logs/`, артефакты
+файнтюна (train/data-gen/export) — в `logs/training/`. В git не попадают; на VPS
+их нет — там логи пишет journald.
+
 ## Как тренировать: роадмап
 
 **Главный принцип: не начинать с обучения.** Сначала замерить, где промпт-only реально слабый.

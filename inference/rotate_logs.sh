@@ -7,7 +7,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MAX_BYTES=$((10 * 1024 * 1024))
 
-for log in "$ROOT/bot.log" "$ROOT/dashboard.log" "$ROOT/llama-server.log"; do
+# Ротируем рантайм-логи в logs/ (бот, дашборд, inference-сервера);
+# артефакты файнтюна в logs/training/ не трогаем.
+for log in "$ROOT"/logs/*.log; do
     [ -f "$log" ] || continue
     size=$(wc -c < "$log" | tr -d ' ')
     if [ "$size" -gt "$MAX_BYTES" ]; then
