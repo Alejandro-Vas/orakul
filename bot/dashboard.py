@@ -140,12 +140,12 @@ DASHBOARD_HTML = """<!doctype html>
         }
         rowsEl.innerHTML = rows.map(function (r) {
           const dir = r.direction === "in" ? "вход" : "ответ";
-          return "<tr class=\"" + esc(r.direction) + "\">" +
-            "<td class=\"t\">" + esc(fmtTime(r.ts)) + "</td>" +
-            "<td><span class=\"badge " + esc(r.direction) + "\">" + esc(dir) + "</span></td>" +
-            "<td>" + userLabel(r) + "</td>" +
-            "<td class=\"t\">" + esc(r.chat_type || "") + " " + esc(r.chat_id) + "</td>" +
-            "<td class=\"txt\">" + esc(r.text || "") + "</td></tr>";
+          return '<tr class="' + esc(r.direction) + '">' +
+            '<td class="t">' + esc(fmtTime(r.ts)) + '</td>' +
+            '<td><span class="badge ' + esc(r.direction) + '">' + esc(dir) + '</span></td>' +
+            '<td>' + userLabel(r) + '</td>' +
+            '<td class="t">' + esc(r.chat_type || "") + ' ' + esc(r.chat_id) + '</td>' +
+            '<td class="txt">' + esc(r.text || "") + '</td></tr>';
         }).join("");
         statusEl.textContent = "Записей: " + rows.length +
           " · обновлено " + new Date().toLocaleTimeString("ru-RU");
