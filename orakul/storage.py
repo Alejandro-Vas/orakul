@@ -5,38 +5,10 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from alembic import command
+from alembic.config import Config
+
 MAX_TEXT_CHARS = 2000
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS events (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    ts REAL NOT NULL,
-    direction TEXT NOT NULL,
-    user_id INTEGER,
-    username TEXT,
-    full_name TEXT,
-    chat_id INTEGER NOT NULL,
-    chat_type TEXT,
-    text TEXT,
-    duration_ms REAL,
-    status TEXT,
-    msg_id INTEGER,
-    total_ms REAL
-);
-"""
-
-SCHEMA_INDEXES = """
-CREATE INDEX IF NOT EXISTS idx_events_user ON events(user_id);
-CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts);
-CREATE INDEX IF NOT EXISTS idx_events_msg ON events(msg_id);
-"""
-
-NEW_COLUMNS = (
-    ("duration_ms", "ALTER TABLE events ADD COLUMN duration_ms REAL"),
-    ("status", "ALTER TABLE events ADD COLUMN status TEXT"),
-    ("msg_id", "ALTER TABLE events ADD COLUMN msg_id INTEGER"),
-    ("total_ms", "ALTER TABLE events ADD COLUMN total_ms REAL"),
-)
 
 
 def connect(db_path: str) -> sqlite3.Connection:
@@ -49,22 +21,11 @@ def connect(db_path: str) -> sqlite3.Connection:
 def init_db(db_path: str) -> None:
     parent = Path(db_path).parent
     parent.mkdir(parents=True, exist_ok=True)
-    conn = connect(db_path)
-    try:
-        conn.executescript(SCHEMA)
-        _add_missing_columns(conn)
-        conn.executescript(SCHEMA_INDEXES)
-        conn.commit()
-    finally:
-        conn.close()
-
-
-def _add_missing_columns(conn: sqlite3.Connection) -> None:
-    """Добавляет колонки, появившиеся в схеме после создания старой БД."""
-    existing = {row["name"] for row in conn.execute("PRAGMA table_info(events)")}
-    for name, ddl in NEW_COLUMNS:
-        if name not in existing:
-            conn.execute(ddl)
+    root = Path(__file__).resolve().parents[1]
+    cfg = Config(str(root / "alembic.ini"))
+    cfg.set_main_option("script_location", str(root / "migrations"))
+    cfg.set_main_option("sqlalchemy.url", f"sqlite:///{db_path}")
+    command.upgrade(cfg, "head")
 
 
 def log_event(

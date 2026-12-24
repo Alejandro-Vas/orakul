@@ -25,6 +25,7 @@ Telegram ⇄ bot (aiogram 3, polling) ──HTTP──> llama.cpp server (OpenAI
 
 - Бот и инференс — отдельные процессы; бот ходит в `/v1/chat/completions`.
 - Бот логирует каждое сообщение/ответ в SQLite; дашборд читает этот лог (отдельный процесс, пароль).
+- Схема БД — как код: SQLAlchemy-модель `orakul/models.py` (единый источник правды) + Alembic-миграции в `migrations/`. `init_db` при старте автоматически накатывает их (`alembic upgrade head`); новая колонка — новый файл миграции (существующие не правятся), поэтому живая БД на VPS домигрируется без поломки.
 - Локально и на VPS один и тот же код: меняется только `LLM_BASE_URL` в `.env`.
 - llama.cpp: `--parallel 4` — слоты под одновременные запросы; `-c 8192` — контекст.
 - Защита от перегрузки: сообщения не отбрасываются, а ставятся в очередь (FIFO на юзера,
@@ -54,6 +55,8 @@ Telegram ⇄ bot (aiogram 3, polling) ──HTTP──> llama.cpp server (OpenAI
 | `orakul/llm.py` | async-клиент OpenAI-совместимого API |
 | `orakul/prompts.py` | системные промпты (суммаризация / ответ по делу) |
 | `orakul/storage.py` | SQLite-хранилище событий бота (лог для дашборда) |
+| `orakul/models.py` | SQLAlchemy-модель таблицы `events` — источник схемы для Alembic |
+| `alembic.ini`, `migrations/` | Alembic-миграции БД; накатываются при старте через `init_db` |
 | `bot/main.py` | точка входа бота: polling, регистрация команд |
 | `bot/handlers.py` | `/start`, `/help`, `/sum`, ответы в личке |
 | `bot/history.py` | персистентная история чатов (JSON, переживает рестарт) |
