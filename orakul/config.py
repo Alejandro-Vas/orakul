@@ -15,6 +15,8 @@ class Config:
     llm_model: str
     llm_timeout: float
     max_input_chars: int
+    max_concurrent_updates: int
+    rate_limit_seconds: float
     db_path: str
     dashboard_password: str | None
     dashboard_secret: str | None
@@ -32,6 +34,8 @@ class Config:
             llm_model=os.environ.get("LLM_MODEL", "qwen2.5-1.5b-instruct"),
             llm_timeout=float(os.environ.get("LLM_TIMEOUT", "180")),
             max_input_chars=int(os.environ.get("MAX_INPUT_CHARS", "8000")),
+            max_concurrent_updates=int(os.environ.get("MAX_CONCURRENT_UPDATES", "4")),
+            rate_limit_seconds=float(os.environ.get("RATE_LIMIT_SECONDS", "3")),
             db_path=os.environ.get("DB_PATH", str(ROOT / "data" / "bot.db")),
             dashboard_password=os.environ.get("DASHBOARD_PASSWORD"),
             dashboard_secret=os.environ.get("DASHBOARD_SECRET"),

@@ -6,6 +6,7 @@ from aiogram.types import BotCommand
 
 from bot.handlers import router
 from bot.history import load_history
+from bot.middleware import UserRateLimitMiddleware
 from orakul import storage
 from orakul.config import Config
 from orakul.llm import LLMClient
@@ -24,6 +25,7 @@ async def main() -> None:
     bot = Bot(token=config.bot_token)
     me = await bot.get_me()
     dp = Dispatcher()
+    dp.message.middleware(UserRateLimitMiddleware(config.rate_limit_seconds))
     dp.workflow_data.update(
         {
             "config": config,
@@ -46,7 +48,10 @@ async def main() -> None:
         ]
     )
 
-    await dp.start_polling(bot)
+    await dp.start_polling(
+        bot,
+        tasks_concurrency_limit=config.max_concurrent_updates,
+    )
 
 
 if __name__ == "__main__":
