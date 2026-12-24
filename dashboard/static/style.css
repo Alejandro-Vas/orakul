@@ -39,15 +39,6 @@ h2 { margin:0 0 10px; font-size:13px; text-transform:uppercase;
        color:#8b949e; font-size:12px; font-weight:600; cursor:pointer; }
 .seg button:hover { color:#e6edf3; background:#21262d; }
 .seg button.active { background:#21262d; color:#e6edf3; }
-.legend { display:flex; gap:14px; color:#8b949e; font-size:12px; }
-.legend .dot { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:5px; }
-.legend .line { display:inline-block; width:14px; height:3px; border-radius:2px;
-       margin-right:5px; vertical-align:middle; }
-.dot.in { background:#58a6ff; }
-.dot.out { background:#3fb950; }
-.dot.err { background:#f85149; border-radius:50%; }
-.line.in { background:#58a6ff; }
-.line.out { background:#3fb950; }
 .columns { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
 @media (max-width:760px) { .columns { grid-template-columns:1fr; } }
 .lat-row { display:flex; justify-content:space-between; padding:6px 0;
