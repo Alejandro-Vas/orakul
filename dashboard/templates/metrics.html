@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Оракул — метрики</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <span class="logo">Оракул</span>
+    <nav class="tabs">
+      <a class="tab" href="/">Логи</a>
+      <a class="tab active" href="/metrics">Метрики</a>
+    </nav>
+    <div class="controls">
+      <span id="mupdated" class="muted"></span>
+      <button id="refresh">Обновить</button>
+      <a href="/logout">Выйти</a>
+    </div>
+  </header>
+  <main>
+    <section>
+      <div class="cards" id="cards"></div>
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Активность по часам</h2>
+          <div class="legend">
+            <span><i class="dot in"></i>вход</span>
+            <span><i class="dot out"></i>ответ</span>
+            <span><i class="dot err"></i>ошибки</span>
+          </div>
+        </div>
+        <div id="chart"></div>
+      </div>
+      <div class="columns">
+        <div class="panel">
+          <h2>Время ответа модели</h2>
+          <div id="latency"></div>
+        </div>
+        <div class="panel">
+          <h2>Топ юзеров</h2>
+          <table class="users">
+            <thead><tr><th>#</th><th>Юзер</th><th>Сообщений</th></tr></thead>
+            <tbody id="users"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+  <script>
+    const cardsEl = document.getElementById("cards");
+    const chartEl = document.getElementById("chart");
+    const latencyEl = document.getElementById("latency");
+    const usersEl = document.getElementById("users");
+    const mupdatedEl = document.getElementById("mupdated");
+
+    function esc(value) {
+      return String(value == null ? "" : value)
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    function fmtMs(ms) {
+      if (ms == null) return "—";
+      return ms >= 1000 ? (ms / 1000).toFixed(1) + " с" : Math.round(ms) + " мс";
+    }
+
+    function renderCards(totals, latency) {
+      const cards = [
+        { label: "Сообщений", value: totals.in_count + totals.out_count },
+        { label: "Вход / ответ", value: totals.in_count + " / " + totals.out_count },
+        { label: "Юзеров", value: totals.users },
+        { label: "Чатов", value: totals.chats },
+        { label: "Ошибок модели", value: totals.error_count, danger: totals.error_count > 0 },
+        { label: "Ср. ответ", value: fmtMs(latency.avg_ms) },
+        { label: "p95 ответ", value: fmtMs(latency.p95_ms) }
+      ];
+      cardsEl.innerHTML = cards.map(function (c) {
+        return '<div class="card' + (c.danger ? " danger" : "") + '">' +
+          '<div class="card-value">' + esc(c.value) + "</div>" +
+          '<div class="card-label">' + esc(c.label) + "</div></div>";
+      }).join("");
+    }
+
+    function renderChart(timeline) {
+      if (timeline.length === 0) {
+        chartEl.innerHTML = '<div class="muted">Нет данных</div>';
+        return;
+      }
+      const width = 960, height = 240, padL = 34, padR = 10, padT = 14, padB = 30;
+      const plotW = width - padL - padR, plotH = height - padT - padB;
+      const maxValue = Math.max(1, ...timeline.map(function (t) {
+        return Math.max(t.in, t.out);
+      }));
+      const slot = plotW / timeline.length;
+      const barW = Math.max(2, Math.min(14, slot * 0.32));
+      const baseY = padT + plotH;
+      let svg = "";
+      [0, 0.5, 1].forEach(function (frac) {
+        const y = baseY - frac * plotH;
+        svg += '<line x1="' + padL + '" y1="' + y + '" x2="' + (width - padR) +
+          '" y2="' + y + '" stroke="#21262d" stroke-width="1"/>';
+        svg += '<text x="' + (padL - 6) + '" y="' + (y + 3) +
+          '" fill="#8b949e" font-size="10" text-anchor="end">' +
+          Math.round(maxValue * frac) + "</text>";
+      });
+      timeline.forEach(function (t, i) {
+        const cx = padL + i * slot + slot / 2;
+        const hIn = (t.in / maxValue) * plotH;
+        const hOut = (t.out / maxValue) * plotH;
+        svg += '<rect x="' + (cx - barW - 1) + '" y="' + (baseY - hIn) +
+          '" width="' + barW + '" height="' + hIn + '" fill="#58a6ff">' +
+          "<title>" + esc(t.label) + " — вход: " + t.in + "</title></rect>";
+        svg += '<rect x="' + (cx + 1) + '" y="' + (baseY - hOut) +
+          '" width="' + barW + '" height="' + hOut + '" fill="#3fb950">' +
+          "<title>" + esc(t.label) + " — ответ: " + t.out + "</title></rect>";
+        if (t.errors > 0) {
+          const dotY = baseY - Math.max(hIn, hOut) - 7;
+          svg += '<circle cx="' + cx + '" cy="' + dotY +
+            '" r="3.5" fill="#f85149"><title>' + esc(t.label) +
+            " — ошибок: " + t.errors + "</title></circle>";
+        }
+        if (i % 3 === 0) {
+          svg += '<text x="' + cx + '" y="' + (height - 8) +
+            '" fill="#8b949e" font-size="10" text-anchor="middle">' +
+            esc(t.label) + "</text>";
+        }
+      });
+      chartEl.innerHTML = '<svg viewBox="0 0 ' + width + " " + height +
+        '" width="100%" role="img">' + svg + "</svg>";
+    }
+
+    function renderLatency(latency) {
+      if (latency.count === 0) {
+        latencyEl.innerHTML = '<div class="muted">Модель пока не отвечала — данных о времени нет.</div>';
+        return;
+      }
+      latencyEl.innerHTML =
+        '<div class="lat-row"><span>Среднее</span><b>' + esc(fmtMs(latency.avg_ms)) + "</b></div>" +
+        '<div class="lat-row"><span>p95</span><b>' + esc(fmtMs(latency.p95_ms)) + "</b></div>" +
+        '<div class="lat-row"><span>Максимум</span><b>' + esc(fmtMs(latency.max_ms)) + "</b></div>" +
+        '<div class="lat-row"><span>Запросов за окно</span><b>' + esc(latency.count) + "</b></div>";
+    }
+
+    function renderUsers(users) {
+      if (users.length === 0) {
+        usersEl.innerHTML = '<tr><td colspan="3" class="muted">Нет данных</td></tr>';
+        return;
+      }
+      usersEl.innerHTML = users.map(function (u, i) {
+        const name = u.full_name || "";
+        const handle = u.username ? "@" + u.username : "";
+        const who = [name, handle].filter(Boolean).join(" ") || ("id " + u.user_id);
+        return "<tr><td>" + (i + 1) + "</td><td>" + esc(who) + "</td><td>" +
+          esc(u.messages) + "</td></tr>";
+      }).join("");
+    }
+
+    async function loadMetrics() {
+      try {
+        const res = await fetch("/api/metrics?hours=24");
+        if (res.status === 401) { location.href = "/login"; return; }
+        const data = await res.json();
+        renderCards(data.totals, data.latency);
+        renderChart(data.timeline);
+        renderLatency(data.latency);
+        renderUsers(data.top_users);
+        mupdatedEl.textContent = "обновлено " + new Date().toLocaleTimeString("ru-RU");
+      } catch (err) {
+        mupdatedEl.textContent = "ошибка метрик: " + err;
+      }
+    }
+
+    document.getElementById("refresh").addEventListener("click", loadMetrics);
+    loadMetrics();
+    setInterval(loadMetrics, 10000);
+  </script>
+</body>
+</html>

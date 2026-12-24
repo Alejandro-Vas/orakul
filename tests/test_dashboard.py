@@ -50,6 +50,23 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(res.status_code, 303)
         self.assertEqual(res.headers["location"], "/login")
 
+    def test_metrics_page_requires_login(self):
+        res = self.client.get("/metrics", follow_redirects=False)
+        self.assertEqual(res.status_code, 303)
+        self.assertEqual(res.headers["location"], "/login")
+
+    def test_metrics_page_with_session(self):
+        self.client.post("/login", data={"password": PASSWORD})
+        res = self.client.get("/metrics")
+        self.assertEqual(res.status_code, 200)
+        self.assertIn("Метрики", res.text)
+        self.assertIn("/api/metrics", res.text)
+
+    def test_static_css_served(self):
+        res = self.client.get("/static/style.css")
+        self.assertEqual(res.status_code, 200)
+        self.assertIn("text/css", res.headers["content-type"])
+
     def test_api_logs_unauthorized(self):
         res = self.client.get("/api/logs")
         self.assertEqual(res.status_code, 401)

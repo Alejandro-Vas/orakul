@@ -3,73 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Оракул — админка</title>
-<style>
-  :root { color-scheme: dark; }
-  * { box-sizing: border-box; }
-  body { margin:0; background:#0d1117; color:#e6edf3;
-         font-family:system-ui,Segoe UI,Roboto,sans-serif; font-size:14px; }
-  header { display:flex; align-items:center; gap:16px; flex-wrap:wrap;
-           padding:12px 16px; background:#161b22; border-bottom:1px solid #30363d;
-           position:sticky; top:0; z-index:10; }
-  .logo { font-size:16px; font-weight:600; margin-right:auto; }
-  .controls { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
-  input[type=text] { padding:7px 10px; border-radius:8px; border:1px solid #30363d;
-         background:#0d1117; color:#e6edf3; min-width:220px; }
-  label { display:flex; align-items:center; gap:6px; color:#8b949e; cursor:pointer; }
-  button { padding:7px 14px; border:0; border-radius:8px; background:#238636;
-           color:#fff; font-weight:600; cursor:pointer; }
-  a { color:#58a6ff; text-decoration:none; }
-  section { padding:16px; }
-  h2 { margin:0 0 10px; font-size:13px; text-transform:uppercase;
-       letter-spacing:.03em; color:#8b949e; }
-  .muted { color:#8b949e; }
-  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr));
-           gap:10px; margin-bottom:16px; }
-  .card { background:#161b22; border:1px solid #30363d; border-radius:10px; padding:12px 14px; }
-  .card.danger { border-color:#f8514966; }
-  .card-value { font-size:22px; font-weight:700; font-variant-numeric:tabular-nums; }
-  .card.danger .card-value { color:#f85149; }
-  .card-label { color:#8b949e; font-size:12px; margin-top:2px; }
-  .panel { background:#161b22; border:1px solid #30363d; border-radius:10px;
-           padding:14px 16px; margin-bottom:16px; }
-  .panel-head { display:flex; align-items:center; justify-content:space-between;
-                gap:10px; flex-wrap:wrap; margin-bottom:10px; }
-  .panel-head h2 { margin:0; }
-  .legend { display:flex; gap:14px; color:#8b949e; font-size:12px; }
-  .legend .dot { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:5px; }
-  .dot.in { background:#58a6ff; }
-  .dot.out { background:#3fb950; }
-  .dot.err { background:#f85149; border-radius:50%; }
-  .columns { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
-  @media (max-width:760px) { .columns { grid-template-columns:1fr; } }
-  .lat-row { display:flex; justify-content:space-between; padding:6px 0;
-             border-bottom:1px solid #21262d; color:#8b949e; }
-  .lat-row:last-child { border-bottom:0; }
-  .lat-row b { color:#e6edf3; font-variant-numeric:tabular-nums; }
-  table.users { width:100%; border-collapse:collapse; }
-  table.users th, table.users td { text-align:left; padding:6px 8px;
-             border-bottom:1px solid #21262d; }
-  table.users th { color:#8b949e; font-weight:600; font-size:12px; }
-  table.logs { width:100%; border-collapse:collapse; }
-  table.logs th, table.logs td { text-align:left; padding:8px 12px;
-             border-bottom:1px solid #21262d; vertical-align:top; }
-  table.logs th { position:sticky; top:53px; background:#161b22; color:#8b949e;
-             font-weight:600; font-size:12px; text-transform:uppercase; letter-spacing:.03em; }
-  td.t { color:#8b949e; white-space:nowrap; font-variant-numeric:tabular-nums; }
-  td.txt { max-width:640px; word-wrap:break-word; white-space:pre-wrap; }
-  .badge { padding:2px 8px; border-radius:999px; font-size:12px; font-weight:600; }
-  .badge.in { background:#1f6feb33; color:#58a6ff; }
-  .badge.out { background:#23863633; color:#3fb950; }
-  .badge.error { background:#f8514933; color:#f85149; }
-  tr.out td.txt { color:#c9d1d9; }
-  #status { padding:10px 16px; color:#8b949e; font-size:12px; }
-  .empty { padding:24px 16px; color:#8b949e; }
-</style>
+<title>Оракул — логи</title>
+<link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
   <header>
-    <span class="logo">Оракул — админка</span>
+    <span class="logo">Оракул</span>
+    <nav class="tabs">
+      <a class="tab active" href="/">Логи</a>
+      <a class="tab" href="/metrics">Метрики</a>
+    </nav>
     <div class="controls">
       <input type="text" id="filter" placeholder="Фильтр по юзеру (имя / @username / id)">
       <label><input type="checkbox" id="auto" checked> авто</label>
@@ -78,57 +21,20 @@
     </div>
   </header>
   <main>
-    <section id="metrics">
-      <div class="cards" id="cards"></div>
-      <div class="panel">
-        <div class="panel-head">
-          <h2>Активность по часам</h2>
-          <div class="legend">
-            <span><i class="dot in"></i>вход</span>
-            <span><i class="dot out"></i>ответ</span>
-            <span><i class="dot err"></i>ошибки</span>
-            <span id="mupdated" class="muted"></span>
-          </div>
-        </div>
-        <div id="chart"></div>
-      </div>
-      <div class="columns">
-        <div class="panel">
-          <h2>Время ответа модели</h2>
-          <div id="latency"></div>
-        </div>
-        <div class="panel">
-          <h2>Топ юзеров</h2>
-          <table class="users">
-            <thead><tr><th>#</th><th>Юзер</th><th>Сообщений</th></tr></thead>
-            <tbody id="users"></tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-    <section id="logs">
-      <h2>Логи</h2>
-      <table class="logs">
-        <thead>
-          <tr><th>Время</th><th>Напр</th><th>Юзер</th><th>Чат</th><th>Текст</th></tr>
-        </thead>
-        <tbody id="rows"></tbody>
-      </table>
-      <div id="status"></div>
-    </section>
+    <table class="logs">
+      <thead>
+        <tr><th>Время</th><th>Напр</th><th>Юзер</th><th>Чат</th><th>Текст</th></tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div id="status"></div>
   </main>
   <script>
     const rowsEl = document.getElementById("rows");
     const filterEl = document.getElementById("filter");
     const autoEl = document.getElementById("auto");
     const statusEl = document.getElementById("status");
-    const cardsEl = document.getElementById("cards");
-    const chartEl = document.getElementById("chart");
-    const latencyEl = document.getElementById("latency");
-    const usersEl = document.getElementById("users");
-    const mupdatedEl = document.getElementById("mupdated");
     let logTimer = null;
-    let metricsTimer = null;
 
     function esc(value) {
       return String(value == null ? "" : value)
@@ -140,122 +46,11 @@
       return new Date(ts * 1000).toLocaleString("ru-RU");
     }
 
-    function fmtMs(ms) {
-      if (ms == null) return "—";
-      return ms >= 1000 ? (ms / 1000).toFixed(1) + " с" : Math.round(ms) + " мс";
-    }
-
     function userLabel(row) {
       const name = row.full_name || "";
       const handle = row.username ? "@" + row.username : "";
       const who = [name, handle].filter(Boolean).join(" ");
       return who ? esc(who) : esc(row.user_id == null ? "—" : row.user_id);
-    }
-
-    function renderCards(totals, latency) {
-      const cards = [
-        { label: "Сообщений", value: totals.in_count + totals.out_count },
-        { label: "Вход / ответ", value: totals.in_count + " / " + totals.out_count },
-        { label: "Юзеров", value: totals.users },
-        { label: "Чатов", value: totals.chats },
-        { label: "Ошибок модели", value: totals.error_count, danger: totals.error_count > 0 },
-        { label: "Ср. ответ", value: fmtMs(latency.avg_ms) },
-        { label: "p95 ответ", value: fmtMs(latency.p95_ms) }
-      ];
-      cardsEl.innerHTML = cards.map(function (c) {
-        return '<div class="card' + (c.danger ? " danger" : "") + '">' +
-          '<div class="card-value">' + esc(c.value) + "</div>" +
-          '<div class="card-label">' + esc(c.label) + "</div></div>";
-      }).join("");
-    }
-
-    function renderChart(timeline) {
-      if (timeline.length === 0) {
-        chartEl.innerHTML = '<div class="muted">Нет данных</div>';
-        return;
-      }
-      const width = 960, height = 240, padL = 34, padR = 10, padT = 14, padB = 30;
-      const plotW = width - padL - padR, plotH = height - padT - padB;
-      const maxValue = Math.max(1, ...timeline.map(function (t) {
-        return Math.max(t.in, t.out);
-      }));
-      const slot = plotW / timeline.length;
-      const barW = Math.max(2, Math.min(14, slot * 0.32));
-      const baseY = padT + plotH;
-      let svg = "";
-      [0, 0.5, 1].forEach(function (frac) {
-        const y = baseY - frac * plotH;
-        svg += '<line x1="' + padL + '" y1="' + y + '" x2="' + (width - padR) +
-          '" y2="' + y + '" stroke="#21262d" stroke-width="1"/>';
-        svg += '<text x="' + (padL - 6) + '" y="' + (y + 3) +
-          '" fill="#8b949e" font-size="10" text-anchor="end">' +
-          Math.round(maxValue * frac) + "</text>";
-      });
-      timeline.forEach(function (t, i) {
-        const cx = padL + i * slot + slot / 2;
-        const hIn = (t.in / maxValue) * plotH;
-        const hOut = (t.out / maxValue) * plotH;
-        svg += '<rect x="' + (cx - barW - 1) + '" y="' + (baseY - hIn) +
-          '" width="' + barW + '" height="' + hIn + '" fill="#58a6ff">' +
-          "<title>" + esc(t.label) + " — вход: " + t.in + "</title></rect>";
-        svg += '<rect x="' + (cx + 1) + '" y="' + (baseY - hOut) +
-          '" width="' + barW + '" height="' + hOut + '" fill="#3fb950">' +
-          "<title>" + esc(t.label) + " — ответ: " + t.out + "</title></rect>";
-        if (t.errors > 0) {
-          const dotY = baseY - Math.max(hIn, hOut) - 7;
-          svg += '<circle cx="' + cx + '" cy="' + dotY +
-            '" r="3.5" fill="#f85149"><title>' + esc(t.label) +
-            " — ошибок: " + t.errors + "</title></circle>";
-        }
-        if (i % 3 === 0) {
-          svg += '<text x="' + cx + '" y="' + (height - 8) +
-            '" fill="#8b949e" font-size="10" text-anchor="middle">' +
-            esc(t.label) + "</text>";
-        }
-      });
-      chartEl.innerHTML = '<svg viewBox="0 0 ' + width + " " + height +
-        '" width="100%" role="img">' + svg + "</svg>";
-    }
-
-    function renderLatency(latency) {
-      if (latency.count === 0) {
-        latencyEl.innerHTML = '<div class="muted">Модель пока не отвечала — данных о времени нет.</div>';
-        return;
-      }
-      latencyEl.innerHTML =
-        '<div class="lat-row"><span>Среднее</span><b>' + esc(fmtMs(latency.avg_ms)) + "</b></div>" +
-        '<div class="lat-row"><span>p95</span><b>' + esc(fmtMs(latency.p95_ms)) + "</b></div>" +
-        '<div class="lat-row"><span>Максимум</span><b>' + esc(fmtMs(latency.max_ms)) + "</b></div>" +
-        '<div class="lat-row"><span>Запросов за окно</span><b>' + esc(latency.count) + "</b></div>";
-    }
-
-    function renderUsers(users) {
-      if (users.length === 0) {
-        usersEl.innerHTML = '<tr><td colspan="3" class="muted">Нет данных</td></tr>';
-        return;
-      }
-      usersEl.innerHTML = users.map(function (u, i) {
-        const name = u.full_name || "";
-        const handle = u.username ? "@" + u.username : "";
-        const who = [name, handle].filter(Boolean).join(" ") || ("id " + u.user_id);
-        return "<tr><td>" + (i + 1) + "</td><td>" + esc(who) + "</td><td>" +
-          esc(u.messages) + "</td></tr>";
-      }).join("");
-    }
-
-    async function loadMetrics() {
-      try {
-        const res = await fetch("/api/metrics?hours=24");
-        if (res.status === 401) { location.href = "/login"; return; }
-        const data = await res.json();
-        renderCards(data.totals, data.latency);
-        renderChart(data.timeline);
-        renderLatency(data.latency);
-        renderUsers(data.top_users);
-        mupdatedEl.textContent = "обновлено " + new Date().toLocaleTimeString("ru-RU");
-      } catch (err) {
-        mupdatedEl.textContent = "ошибка метрик: " + err;
-      }
     }
 
     async function loadLogs() {
@@ -296,15 +91,10 @@
     }
 
     filterEl.addEventListener("input", loadLogs);
-    document.getElementById("refresh").addEventListener("click", function () {
-      loadLogs();
-      loadMetrics();
-    });
+    document.getElementById("refresh").addEventListener("click", loadLogs);
     autoEl.addEventListener("change", scheduleLogs);
     loadLogs();
-    loadMetrics();
     scheduleLogs();
-    metricsTimer = setInterval(loadMetrics, 10000);
   </script>
 </body>
 </html>

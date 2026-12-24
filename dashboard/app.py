@@ -3,6 +3,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from dashboard.auth import check_password, is_authed
@@ -10,6 +11,7 @@ from orakul import storage
 from orakul.config import Config
 
 TEMPLATE_DIR = Path(__file__).resolve().parent / "templates"
+STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
 def render(template_name: str) -> str:
@@ -25,6 +27,7 @@ def create_app(config: Config) -> FastAPI:
         same_site="lax",
         https_only=False,
     )
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
     @app.get("/healthz")
     async def healthz() -> dict:
@@ -56,6 +59,12 @@ def create_app(config: Config) -> FastAPI:
         if not is_authed(request):
             return RedirectResponse("/login", status_code=303)
         return HTMLResponse(render("index.html"))
+
+    @app.get("/metrics", response_class=HTMLResponse)
+    async def metrics_page(request: Request):
+        if not is_authed(request):
+            return RedirectResponse("/login", status_code=303)
+        return HTMLResponse(render("metrics.html"))
 
     @app.get("/api/logs")
     async def api_logs(request: Request, user: str = "", limit: int = 200):
