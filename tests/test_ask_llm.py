@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from bot.handlers import ask_llm
+from bot.handlers import THINKING_NOTICES, ask_llm
 from orakul import storage
 from orakul.config import Config
 from orakul.llm import LLMError
@@ -134,7 +134,7 @@ class AskLlmTest(unittest.TestCase):
         self._seed_question()
         message = self._ask(FakeLLM(answer="ок"))
         self.assertEqual(len(message.bot.sent), 1)
-        self.assertIn("Оракул", message.bot.sent[0].text)
+        self.assertIn(message.bot.sent[0].text, THINKING_NOTICES)
         self.assertEqual(message.bot.sent[0].kwargs.get("reply_to_message_id"), 100)
         self.assertTrue(message.bot.sent[0].deleted)
         self.assertEqual(message.answers, ["ок"])
