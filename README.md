@@ -116,7 +116,9 @@ cp .env.example .env              # BOT_TOKEN можно оставить пус
 .venv/bin/python -m dashboard           # http://127.0.0.1:8090
 ```
 
-- Вход по паролю (`DASHBOARD_PASSWORD`), сессия — подписанная cookie (`DASHBOARD_SECRET`).
+- Вход по паролю (`DASHBOARD_PASSWORD`), сессия — подписанная cookie (`DASHBOARD_SECRET`,
+  срок жизни 24 ч). Перебор пароля ограничен: 5 неудачных попыток с одного IP за 5 минут —
+  блокировка на 5 минут (ответ 429).
 - Лог пишется ботом в SQLite (`DB_PATH`, по умолчанию `data/bot.db`); дашборд только читает.
 - Каждый ответ модели пишется с чистым временем inference (`duration_ms`), сквозным
   временем от поступления в очередь до ответа (`total_ms`), статусом (`ok`/`error`)
@@ -132,14 +134,30 @@ cp .env.example .env              # BOT_TOKEN можно оставить пус
 ## Деплой на VPS
 
 ```bash
+# с машины разработки — скопировать файнтюн-модель (в git она не лежит):
+scp models/orakul-1.5b-q4_k_m.gguf <user>@<vps>:/opt/orakul/models/
+
 # на VPS (Debian/Ubuntu):
-./inference/setup_vps.sh                       # соберёт llama.cpp, скачает модель
+./inference/setup_vps.sh   # соберёт llama.cpp, проверит /health, заведёт юзера orakul, chmod 600 .env
 sudo cp inference/orakul-*.service /etc/systemd/system/
-sudo systemctl enable --now orakul-llm orakul-bot
+sudo systemctl daemon-reload
+sudo systemctl enable --now orakul-llm orakul-dashboard orakul-bot
 ```
 
-На VPS бот и модель живут в `/opt/orakul` (поправить пути в `*.service`).
+На VPS бот, дашборд и модель живут в `/opt/orakul` (поправить пути в `*.service`).
 `.env` на VPS: `LLM_BASE_URL=http://127.0.0.1:8080`.
+Юниты работают от отдельного пользователя `orakul` (`ProtectSystem=strict`,
+писать могут только в `data/`). Дашборд слушает `127.0.0.1:8090` — доступ снаружи
+через SSH-туннель: `ssh -L 8090:127.0.0.1:8090 <user>@<vps>`.
+
+Регулярные задачи (crontab):
+
+```cron
+# ежедневный бэкап bot.db и истории чатов, хранится 7 копий — на VPS:
+15 3 * * * /opt/orakul/inference/backup.sh
+# раз в неделю — ротация локальных nohup-логов больше 10 МБ (на VPS логи пишет journald):
+0 4 * * 0 /путь/до/orakul/inference/rotate_logs.sh
+```
 
 ## Как тренировать: роадмап
 

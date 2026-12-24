@@ -5,10 +5,18 @@ Wants=orakul-llm.service
 
 [Service]
 Type=simple
+User=orakul
+Group=orakul
 WorkingDirectory=/opt/orakul
 ExecStart=/opt/orakul/.venv/bin/python -m bot.main
 Restart=on-failure
 RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+CapabilityBoundingSet=
+ReadWritePaths=/opt/orakul/data
 
 [Install]
 WantedBy=multi-user.target

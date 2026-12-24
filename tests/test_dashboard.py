@@ -5,6 +5,7 @@ from pathlib import Path
 
 from starlette.testclient import TestClient
 
+from dashboard import auth
 from dashboard.app import create_app
 from orakul import storage
 from orakul.config import Config
@@ -33,6 +34,7 @@ def make_config(db_path: str) -> Config:
 
 class DashboardTest(unittest.TestCase):
     def setUp(self):
+        auth._failures.clear()
         self.tmp = tempfile.TemporaryDirectory()
         self.db = str(Path(self.tmp.name) / "dash.db")
         storage.init_db(self.db)
@@ -83,6 +85,22 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(res.status_code, 401)
 
     def test_login_wrong_password(self):
+        res = self.client.post(
+            "/login", data={"password": "wrong"}, follow_redirects=False
+        )
+        self.assertEqual(res.status_code, 303)
+        self.assertEqual(res.headers["location"], "/login?e=1")
+
+    def test_login_blocked_after_five_failures(self):
+        for _ in range(5):
+            self.client.post("/login", data={"password": "wrong"})
+        res = self.client.post("/login", data={"password": PASSWORD})
+        self.assertEqual(res.status_code, 429)
+
+    def test_successful_login_resets_failure_counter(self):
+        for _ in range(4):
+            self.client.post("/login", data={"password": "wrong"})
+        self.client.post("/login", data={"password": PASSWORD})
         res = self.client.post(
             "/login", data={"password": "wrong"}, follow_redirects=False
         )

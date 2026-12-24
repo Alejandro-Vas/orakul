@@ -6,12 +6,19 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
-from dashboard.auth import check_password, is_authed
+from dashboard.auth import (
+    check_password,
+    is_authed,
+    login_blocked,
+    note_login_failure,
+    reset_login_failures,
+)
 from orakul import storage
 from orakul.config import Config
 
 TEMPLATE_DIR = Path(__file__).resolve().parent / "templates"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+SESSION_MAX_AGE_SECONDS = 86400
 
 
 def render(template_name: str) -> str:
@@ -26,6 +33,7 @@ def create_app(config: Config) -> FastAPI:
         secret_key=config.dashboard_secret,
         same_site="lax",
         https_only=False,
+        max_age=SESSION_MAX_AGE_SECONDS,
     )
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
@@ -41,12 +49,17 @@ def create_app(config: Config) -> FastAPI:
 
     @app.post("/login")
     async def login_submit(request: Request):
+        client_ip = request.client.host if request.client else "unknown"
+        if login_blocked(client_ip):
+            return HTMLResponse(render("login.html"), status_code=429)
         form = await request.form()
         password = str(form.get("password", ""))
         password_ok = check_password(password, config.dashboard_password or "")
         if password_ok:
+            reset_login_failures(client_ip)
             request.session["user"] = "admin"
             return RedirectResponse("/", status_code=303)
+        note_login_failure(client_ip)
         return RedirectResponse("/login?e=1", status_code=303)
 
     @app.get("/logout")
