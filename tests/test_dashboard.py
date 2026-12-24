@@ -22,6 +22,7 @@ def make_config(db_path: str) -> Config:
         max_input_chars=100,
         max_concurrent_updates=4,
         rate_limit_seconds=3.0,
+        rate_limit_burst=3,
         db_path=db_path,
         dashboard_password=PASSWORD,
         dashboard_secret=SECRET,

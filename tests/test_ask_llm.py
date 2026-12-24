@@ -50,6 +50,7 @@ def make_config(db_path: str) -> Config:
         max_input_chars=10,
         max_concurrent_updates=4,
         rate_limit_seconds=0,
+        rate_limit_burst=3,
         db_path=db_path,
         dashboard_password=None,
         dashboard_secret=None,

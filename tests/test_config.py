@@ -11,6 +11,7 @@ ENV_KEYS = (
     "MAX_INPUT_CHARS",
     "MAX_CONCURRENT_UPDATES",
     "RATE_LIMIT_SECONDS",
+    "RATE_LIMIT_BURST",
     "DB_PATH",
     "DASHBOARD_PASSWORD",
     "DASHBOARD_SECRET",
@@ -38,13 +39,16 @@ class ConfigTest(unittest.TestCase):
         config = Config.from_env()
         self.assertEqual(config.max_concurrent_updates, 4)
         self.assertEqual(config.rate_limit_seconds, 3.0)
+        self.assertEqual(config.rate_limit_burst, 3)
 
     def test_load_protection_overrides(self):
         os.environ["MAX_CONCURRENT_UPDATES"] = "7"
         os.environ["RATE_LIMIT_SECONDS"] = "0.5"
+        os.environ["RATE_LIMIT_BURST"] = "5"
         config = Config.from_env()
         self.assertEqual(config.max_concurrent_updates, 7)
         self.assertEqual(config.rate_limit_seconds, 0.5)
+        self.assertEqual(config.rate_limit_burst, 5)
 
 
 if __name__ == "__main__":

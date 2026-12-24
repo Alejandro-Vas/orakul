@@ -1,4 +1,6 @@
-"""Middleware: защита от спама — не больше одного сообщения от юзера в интервал."""
+"""Middleware: очередь сообщений по юзеру и токен-бакет — ничего не отбрасывается, sustained-скорость ограничена."""
+import asyncio
+import logging
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -6,14 +8,61 @@ from typing import Any
 from aiogram import BaseMiddleware
 from aiogram.types import Message, TelegramObject
 
+logger = logging.getLogger(__name__)
 
-class UserRateLimitMiddleware(BaseMiddleware):
-    """Пропускает не чаще одного сообщения от юзера в интервал; лишние молча отбрасывает."""
+MAX_QUEUE_PER_USER = 20
 
-    def __init__(self, interval_seconds: float):
+
+class _TokenBucket:
+    """Токены: не больше capacity сразу, пополнение по одному за refill_interval секунд."""
+
+    def __init__(self, capacity: int, refill_interval: float):
+        self._capacity = capacity
+        self._refill_interval = refill_interval
+        self._tokens = float(capacity)
+        self._updated = time.monotonic()
+
+    async def acquire(self) -> None:
+        while True:
+            self._refill()
+            has_token = self._tokens >= 1
+            if has_token:
+                self._tokens -= 1
+                return
+            await asyncio.sleep((1 - self._tokens) * self._refill_interval)
+
+    def _refill(self) -> None:
+        now = time.monotonic()
+        elapsed = now - self._updated
+        self._updated = now
+        added = elapsed / self._refill_interval
+        self._tokens = min(self._capacity, self._tokens + added)
+
+
+class UserQueueMiddleware(BaseMiddleware):
+    """Сообщения одного юзера обрабатываются по порядку (FIFO) и не теряются.
+
+    Токен-бакет ограничивает sustained-скорость на юзера: всплеск до
+    rate_limit_burst сообщений, дальше не чаще одного в rate_limit_seconds.
+    Глобальный семафор ограничивает число одновременно выполняемых обработчиков;
+    очередь на юзера ограничена — при переполнении отбрасывается самое старое.
+    """
+
+    def __init__(
+        self,
+        max_concurrent: int,
+        rate_limit_seconds: float,
+        rate_limit_burst: int,
+        max_queue_per_user: int = MAX_QUEUE_PER_USER,
+    ):
         super().__init__()
-        self._interval = interval_seconds
-        self._last_seen: dict[int, float] = {}
+        self._semaphore = asyncio.Semaphore(max_concurrent)
+        self._rate_limit_seconds = rate_limit_seconds
+        self._rate_limit_burst = rate_limit_burst
+        self._max_queue = max_queue_per_user
+        self._queues: dict[int, asyncio.Queue] = {}
+        self._workers: dict[int, asyncio.Task] = {}
+        self._buckets: dict[int, _TokenBucket] = {}
 
     async def __call__(
         self,
@@ -21,20 +70,56 @@ class UserRateLimitMiddleware(BaseMiddleware):
         event: TelegramObject,
         data: dict[str, Any],
     ) -> Any:
-        is_disabled = self._interval <= 0
         is_message = isinstance(event, Message)
-        if is_disabled or not is_message:
+        if not is_message:
             return await handler(event, data)
 
         author = event.from_user
         if author is None:
             return await handler(event, data)
 
-        now = time.monotonic()
-        last = self._last_seen.get(author.id)
-        is_too_soon = last is not None and now - last < self._interval
-        if is_too_soon:
-            return None
+        queue = self._queues.setdefault(author.id, asyncio.Queue())
+        self._drop_oldest_if_full(author.id, queue)
+        await queue.put((handler, event, data))
+        self._ensure_worker(author.id, queue)
+        return None
 
-        self._last_seen[author.id] = now
-        return await handler(event, data)
+    def _drop_oldest_if_full(self, user_id: int, queue: asyncio.Queue) -> None:
+        is_full = queue.qsize() >= self._max_queue
+        if not is_full:
+            return
+        queue.get_nowait()
+        logger.warning(
+            "Очередь юзера %s переполнена (%s сообщений), самое старое отброшено",
+            user_id,
+            self._max_queue,
+        )
+
+    def _ensure_worker(self, user_id: int, queue: asyncio.Queue) -> None:
+        worker = self._workers.get(user_id)
+        is_alive = worker is not None and not worker.done()
+        if is_alive:
+            return
+        self._workers[user_id] = asyncio.create_task(self._consume(user_id, queue))
+
+    async def _acquire_token(self, user_id: int) -> None:
+        is_limited = self._rate_limit_seconds > 0
+        if not is_limited:
+            return
+        bucket = self._buckets.get(user_id)
+        if bucket is None:
+            bucket = _TokenBucket(self._rate_limit_burst, self._rate_limit_seconds)
+            self._buckets[user_id] = bucket
+        await bucket.acquire()
+
+    async def _consume(self, user_id: int, queue: asyncio.Queue) -> None:
+        while True:
+            handler, event, data = await queue.get()
+            try:
+                await self._acquire_token(user_id)
+                async with self._semaphore:
+                    await handler(event, data)
+            except Exception:
+                logger.exception("Ошибка обработки сообщения юзера %s", user_id)
+            finally:
+                queue.task_done()

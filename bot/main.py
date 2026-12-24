@@ -6,7 +6,7 @@ from aiogram.types import BotCommand
 
 from bot.handlers import router
 from bot.history import load_history
-from bot.middleware import UserRateLimitMiddleware
+from bot.middleware import UserQueueMiddleware
 from orakul import storage
 from orakul.config import Config
 from orakul.llm import LLMClient
@@ -25,7 +25,13 @@ async def main() -> None:
     bot = Bot(token=config.bot_token)
     me = await bot.get_me()
     dp = Dispatcher()
-    dp.message.middleware(UserRateLimitMiddleware(config.rate_limit_seconds))
+    dp.message.middleware(
+        UserQueueMiddleware(
+            max_concurrent=config.max_concurrent_updates,
+            rate_limit_seconds=config.rate_limit_seconds,
+            rate_limit_burst=config.rate_limit_burst,
+        )
+    )
     dp.workflow_data.update(
         {
             "config": config,
