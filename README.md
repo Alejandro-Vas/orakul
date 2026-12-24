@@ -162,6 +162,14 @@ sudo systemctl enable --now orakul-llm orakul-dashboard orakul-bot
 писать могут только в `data/`). Дашборд слушает `127.0.0.1:8090` — доступ снаружи
 через SSH-туннель: `ssh -L 8090:127.0.0.1:8090 <user>@<vps>`.
 
+- Debian/Ubuntu, SSH-доступ; 2 vCPU / 2–4 ГБ RAM, ~10 ГБ диска.
+- `setup_vps.sh` ставит build-essential, cmake, git, curl, libssl-dev, **rsync
+  и python3-venv**, собирает llama.cpp, заводит юзера `orakul` и права.
+- Ручные шаги: systemd-юниты установлены и enabled, `.env` на VPS, модель в
+  `models/` (scp).
+- Юзер деплоя (для GitHub secrets): SSH-ключ, запись в `/opt/orakul`,
+  **sudo без пароля** (NOPASSWD) — deploy.sh вызывает sudo неинтерактивно.
+
 Регулярные задачи (crontab):
 
 ```cron

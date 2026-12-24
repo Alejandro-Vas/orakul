@@ -10,7 +10,7 @@ MODEL_FILE="orakul-1.5b-q4_k_m.gguf"
 
 echo "== Зависимости =="
 sudo apt-get update
-sudo apt-get install -y build-essential cmake git curl libcurl4-openssl-dev
+sudo apt-get install -y build-essential cmake git curl libcurl4-openssl-dev rsync python3-venv
 
 echo "== Сборка llama.cpp =="
 if [ ! -d "$LLAMA_DIR" ]; then
