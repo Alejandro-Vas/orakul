@@ -83,6 +83,25 @@ def is_bot_mentioned(message: Message, me_username: str) -> bool:
         return False
     return f"@{me_username}" in text.lower()
 
+
+def log_message_event(message: Message, config: Config, direction: str, text: str) -> None:
+    """Пишет событие сообщения в лог бота (SQLite): direction — in или out."""
+    author = message.from_user
+    author_id = author.id if author else None
+    author_username = author.username if author else None
+    author_full_name = author.full_name if author else None
+    storage.log_event(
+        config.db_path,
+        direction=direction,
+        chat_id=message.chat.id,
+        text=text,
+        user_id=author_id,
+        username=author_username,
+        full_name=author_full_name,
+        chat_type=message.chat.type,
+    )
+
+
 HELP_TEXT = (
     "Привет! Я Оракул.\n\n"
     "Что умею:\n"
@@ -141,29 +160,12 @@ async def send_long(message: Message, text: str) -> None:
 async def ask_llm(
     message: Message, llm: LLMClient, config: Config, system_prompt: str, user_text: str
 ) -> None:
-    """Показывает «печатает», дёргает модель, логирует событие, отвечает (или сообщением об ошибке)."""
+    """Показывает «печатает», дёргает модель, логирует ответ, отвечает (или сообщением об ошибке)."""
     await message.bot.send_chat_action(chat_id=message.chat.id, action=ChatAction.TYPING)
 
     max_chars = config.max_input_chars
     if len(user_text) > max_chars:
         user_text = user_text[:max_chars] + "\n…(входной текст обрезан)"
-
-    author = message.from_user
-    author_id = author.id if author else None
-    author_username = author.username if author else None
-    author_full_name = author.full_name if author else None
-    chat_type = message.chat.type
-
-    storage.log_event(
-        config.db_path,
-        direction="in",
-        chat_id=message.chat.id,
-        text=user_text,
-        user_id=author_id,
-        username=author_username,
-        full_name=author_full_name,
-        chat_type=chat_type,
-    )
 
     try:
         answer = await llm.chat(
@@ -177,26 +179,19 @@ async def ask_llm(
         return
 
     cleaned = clean_answer(answer)
-    storage.log_event(
-        config.db_path,
-        direction="out",
-        chat_id=message.chat.id,
-        text=cleaned or "",
-        user_id=author_id,
-        username=author_username,
-        full_name=author_full_name,
-        chat_type=chat_type,
-    )
+    log_message_event(message, config, "out", cleaned or "")
     await send_long(message, cleaned or "Модель вернула пустой ответ.")
 
 
 @router.message(CommandStart())
-async def on_start(message: Message) -> None:
+async def on_start(message: Message, config: Config) -> None:
+    log_message_event(message, config, "in", message.text or "")
     await message.answer(HELP_TEXT)
 
 
 @router.message(Command("help"))
-async def on_help(message: Message) -> None:
+async def on_help(message: Message, config: Config) -> None:
+    log_message_event(message, config, "in", message.text or "")
     await message.answer(HELP_TEXT)
 
 
@@ -218,6 +213,7 @@ def parse_sum_command(message: Message) -> tuple[str | None, int | None]:
 
 @router.message(Command("sum"))
 async def on_summarize(message: Message, llm: LLMClient, config: Config) -> None:
+    log_message_event(message, config, "in", message.text or "")
     source, count = parse_sum_command(message)
     if source is None:
         limit = count if count is not None else SUM_DEFAULT
@@ -236,8 +232,9 @@ async def on_summarize(message: Message, llm: LLMClient, config: Config) -> None
 async def on_plain_text(
     message: Message, llm: LLMClient, config: Config, me_id: int, me_username: str
 ) -> None:
-    """Свободный текст: копим в историю; в личке отвечаем, в группе — по упоминанию или на ответ."""
+    """Свободный текст: пишем в БД и историю; отвечаем в личке, в группе — по упоминанию или на ответ."""
     add_to_history(message)
+    log_message_event(message, config, "in", message.text or "")
     is_private = message.chat.type == "private"
     is_reply = is_reply_to_bot(message, me_id)
     is_mention = is_bot_mentioned(message, me_username)
