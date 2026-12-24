@@ -30,9 +30,16 @@ class FakeMessage:
         self.chat = SimpleNamespace(id=1, type="private")
         self.from_user = SimpleNamespace(id=42, username="vasin", full_name="Александр В")
         self.answers = []
+        self.last_reply_markup = None
+        self.edited = None
 
-    async def answer(self, text):
+    async def answer(self, text, reply_markup=None):
         self.answers.append(text)
+        self.last_reply_markup = reply_markup
+
+    async def edit_text(self, text, reply_markup=None):
+        self.edited = text
+        self.last_reply_markup = reply_markup
 
 
 class FakeLLM:

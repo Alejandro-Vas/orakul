@@ -7,7 +7,7 @@ from aiogram import Bot, F, Router
 from aiogram.enums import ChatAction
 from aiogram.exceptions import TelegramAPIError, TelegramRetryAfter
 from aiogram.filters import Command, CommandStart
-from aiogram.types import Message
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from bot.cache import ResponseCache
 from bot.formatting import clean_answer, split_for_telegram
@@ -327,9 +327,18 @@ async def on_help(message: Message, config: Config) -> None:
     await message.answer(HELP_TEXT)
 
 
+def wisdom_keyboard() -> InlineKeyboardMarkup:
+    """Кнопки выбора уровня мудрости: по строке на уровень."""
+    rows = [
+        [InlineKeyboardButton(text=name, callback_data=f"wisdom:{name}")]
+        for name in WISDOM_LEVELS
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
 @router.message(Command("wisdom"))
 async def on_wisdom(message: Message, config: Config) -> None:
-    """Показывает текущий уровень мудрости или ставит новый: /wisdom [уровень]."""
+    """Показывает текущий уровень мудрости с кнопками выбора или ставит уровень: /wisdom [уровень]."""
     log_message_event(message, config, "in", message.text or "")
     author = message.from_user
     if author is None:
@@ -339,13 +348,32 @@ async def on_wisdom(message: Message, config: Config) -> None:
     level = args.strip().lower()
     if level == "":
         current = get_level(author.id)
-        await message.answer(f"🔮 Моя мудрость: {current}.\n{levels_text()}")
+        await message.answer(
+            f"🔮 Моя мудрость: {current}.\nВыбери уровень:",
+            reply_markup=wisdom_keyboard(),
+        )
         return
     if level not in WISDOM_LEVELS:
         await message.answer(f"⚡ Такой мудрости не знаю: «{level}».\n{levels_text()}")
         return
     set_level(author.id, level)
     await message.answer(f"✨ Моя мудрость: {level}. Ответы изменятся со следующего вопроса.")
+
+
+@router.callback_query(F.data.startswith("wisdom:"))
+async def on_wisdom_callback(callback: CallbackQuery) -> None:
+    """Кнопка выбора мудрости: ставит уровень и обновляет сообщение с кнопками."""
+    level = (callback.data or "").partition(":")[2]
+    if level not in WISDOM_LEVELS:
+        await callback.answer("Такой мудрости нет")
+        return
+    set_level(callback.from_user.id, level)
+    await callback.answer()
+    if callback.message is not None:
+        await callback.message.edit_text(
+            f"✨ Моя мудрость: {level}. Ответы изменятся со следующего вопроса.",
+            reply_markup=wisdom_keyboard(),
+        )
 
 
 @router.message(Command("sum"))

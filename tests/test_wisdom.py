@@ -1,11 +1,12 @@
-"""Тесты мудрости: apply_wisdom, пер-юзер хранение, команда /wisdom."""
+"""Тесты мудрости: apply_wisdom, пер-юзер хранение, команда /wisdom, кнопки выбора."""
 import asyncio
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from bot import wisdom
-from bot.handlers import on_wisdom
+from bot.handlers import on_wisdom, on_wisdom_callback
 from orakul import storage
 from tests.test_ask_llm import FakeMessage, make_config
 
@@ -85,10 +86,14 @@ class OnWisdomCommandTest(unittest.TestCase):
         message = self._run("/wisdom")
         self.assertIn(wisdom.DEFAULT_LEVEL, message.answers[0])
 
-    def test_no_args_lists_available_levels(self):
+    def test_no_args_offers_keyboard_with_all_levels(self):
         message = self._run("/wisdom")
-        for name in wisdom.WISDOM_LEVELS:
-            self.assertIn(name, message.answers[0])
+        button_texts = [
+            button.text
+            for row in message.last_reply_markup.inline_keyboard
+            for button in row
+        ]
+        self.assertEqual(button_texts, list(wisdom.WISDOM_LEVELS))
 
     def test_sets_known_level(self):
         message = self._run("/wisdom глубокий")
@@ -99,6 +104,51 @@ class OnWisdomCommandTest(unittest.TestCase):
         message = self._run("/wisdom хаотичный")
         self.assertEqual(wisdom.get_level(42), wisdom.DEFAULT_LEVEL)
         self.assertIn("хаотичный", message.answers[0])
+
+
+class FakeCallbackQuery:
+    def __init__(self, data):
+        self.data = data
+        self.from_user = SimpleNamespace(id=42, username="vasin", full_name="Александр В")
+        self.message = FakeMessage()
+        self.answers = []
+
+    async def answer(self, text=None):
+        self.answers.append(text)
+
+
+class OnWisdomCallbackTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.original_path = wisdom.WISDOM_PATH
+        wisdom.WISDOM_PATH = Path(self.tmp.name) / "wisdom.json"
+        wisdom.USER_WISDOM.clear()
+
+    def tearDown(self):
+        wisdom.WISDOM_PATH = self.original_path
+        wisdom.USER_WISDOM.clear()
+        self.tmp.cleanup()
+
+    def _run(self, data):
+        callback = FakeCallbackQuery(data)
+        asyncio.run(on_wisdom_callback(callback))
+        return callback
+
+    def test_valid_level_is_set_and_message_edited(self):
+        callback = self._run("wisdom:глубокий")
+        self.assertEqual(wisdom.get_level(42), "глубокий")
+        self.assertIn("глубокий", callback.message.edited)
+
+    def test_unknown_level_rejected_without_change(self):
+        callback = self._run("wisdom:хаотичный")
+        self.assertEqual(wisdom.get_level(42), wisdom.DEFAULT_LEVEL)
+        self.assertIn("Такой мудрости нет", callback.answers[0])
+        self.assertIsNone(callback.message.edited)
+
+    def test_missing_data_is_safe(self):
+        callback = self._run("")
+        self.assertEqual(wisdom.get_level(42), wisdom.DEFAULT_LEVEL)
+        self.assertIn("Такой мудрости нет", callback.answers[0])
 
 
 if __name__ == "__main__":
