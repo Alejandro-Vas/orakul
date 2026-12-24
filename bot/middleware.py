@@ -80,7 +80,7 @@ class UserQueueMiddleware(BaseMiddleware):
 
         queue = self._queues.setdefault(author.id, asyncio.Queue())
         self._drop_oldest_if_full(author.id, queue)
-        await queue.put((handler, event, data))
+        await queue.put((handler, event, data, time.time()))
         self._ensure_worker(author.id, queue)
         return None
 
@@ -114,8 +114,9 @@ class UserQueueMiddleware(BaseMiddleware):
 
     async def _consume(self, user_id: int, queue: asyncio.Queue) -> None:
         while True:
-            handler, event, data = await queue.get()
+            handler, event, data, queued_at = await queue.get()
             try:
+                data["queued_at"] = queued_at
                 await self._acquire_token(user_id)
                 async with self._semaphore:
                     await handler(event, data)

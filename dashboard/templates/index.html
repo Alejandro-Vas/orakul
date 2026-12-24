@@ -160,8 +160,12 @@
       html += field("Чат", esc((row.chat_type || "") + " " + row.chat_id));
       html += field("Вопрос", '<div class="modal-text">' + esc(row.text || "") + "</div>");
       if (row.answer) {
+        const e2eLine = row.answer.total_ms != null
+          ? '<div class="e2e-line">от запроса до ответа: ' +
+            esc(fmtMs(row.answer.total_ms)) + "</div>"
+          : "";
         html += field("Ответ", answerBadge(row.answer) +
-          '<div class="modal-text">' + esc(row.answer.text || "") + "</div>");
+          '<div class="modal-text">' + esc(row.answer.text || "") + "</div>" + e2eLine);
       } else {
         html += field("Ответ", '<span class="muted">Бот не отвечал</span>');
       }

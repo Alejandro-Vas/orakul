@@ -20,7 +20,8 @@ CREATE TABLE IF NOT EXISTS events (
     text TEXT,
     duration_ms REAL,
     status TEXT,
-    msg_id INTEGER
+    msg_id INTEGER,
+    total_ms REAL
 );
 """
 
@@ -34,6 +35,7 @@ NEW_COLUMNS = (
     ("duration_ms", "ALTER TABLE events ADD COLUMN duration_ms REAL"),
     ("status", "ALTER TABLE events ADD COLUMN status TEXT"),
     ("msg_id", "ALTER TABLE events ADD COLUMN msg_id INTEGER"),
+    ("total_ms", "ALTER TABLE events ADD COLUMN total_ms REAL"),
 )
 
 
@@ -78,6 +80,7 @@ def log_event(
     duration_ms: float | None = None,
     status: str | None = None,
     msg_id: int | None = None,
+    total_ms: float | None = None,
 ) -> None:
     truncated = (text or "")[:MAX_TEXT_CHARS]
     conn = connect(db_path)
@@ -85,8 +88,8 @@ def log_event(
         conn.execute(
             "INSERT INTO events "
             "(ts, direction, user_id, username, full_name, chat_id, chat_type, text, "
-            "duration_ms, status, msg_id) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "duration_ms, status, msg_id, total_ms) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 time.time(),
                 direction,
@@ -99,6 +102,7 @@ def log_event(
                 duration_ms,
                 status,
                 msg_id,
+                total_ms,
             ),
         )
         conn.commit()
@@ -179,7 +183,8 @@ def _attach_answers(conn: sqlite3.Connection, rows: list[dict]) -> None:
         placeholders = ",".join("(?,?)" for _ in pairs)
         flat = [value for pair in pairs for value in pair]
         sql = (
-            "SELECT id, chat_id, msg_id, text, duration_ms, status FROM events "
+            "SELECT id, chat_id, msg_id, text, duration_ms, status, total_ms "
+            "FROM events "
             "WHERE direction = 'out' AND (chat_id, msg_id) IN (VALUES "
             + placeholders
             + ")"
@@ -191,6 +196,7 @@ def _attach_answers(conn: sqlite3.Connection, rows: list[dict]) -> None:
                 "text": row["text"],
                 "duration_ms": row["duration_ms"],
                 "status": row["status"],
+                "total_ms": row["total_ms"],
             }
         by_key = {(row["chat_id"], row["msg_id"]): row for row in rows}
         for key, answer in answers.items():
@@ -212,7 +218,7 @@ def _attach_orphans(
     min_ts = min(row["ts"] for row in orphans)
     placeholders = ",".join("?" for _ in chat_ids)
     sql = (
-        f"SELECT id, chat_id, ts, text, duration_ms, status FROM events "
+        f"SELECT id, chat_id, ts, text, duration_ms, status, total_ms FROM events "
         f"WHERE direction = 'out' AND chat_id IN ({placeholders}) AND ts >= ?"
     )
     out_rows = [dict(row) for row in conn.execute(sql, [*chat_ids, min_ts]).fetchall()]
@@ -237,6 +243,7 @@ def _attach_orphans(
                 "text": out["text"],
                 "duration_ms": out["duration_ms"],
                 "status": out["status"],
+                "total_ms": out["total_ms"],
             }
 
 
@@ -249,7 +256,9 @@ def get_metrics(db_path: str, *, minutes: int = 1440) -> dict:
     try:
         totals = _totals(conn, since)
         timeline = _timeline(conn, since, bucket_seconds)
-        latency = _latency(conn, since)
+        latency = _latency_stats(conn, since, "duration_ms")
+        e2e = _latency_stats(conn, since, "total_ms")
+        latency_timeline = _latency_timeline(conn, since, bucket_seconds)
         top_users = _top_users(conn, since)
     finally:
         conn.close()
@@ -259,6 +268,8 @@ def get_metrics(db_path: str, *, minutes: int = 1440) -> dict:
         "totals": totals,
         "timeline": timeline,
         "latency": latency,
+        "e2e": e2e,
+        "latency_timeline": latency_timeline,
         "top_users": top_users,
     }
 
@@ -321,14 +332,14 @@ def _timeline(conn: sqlite3.Connection, since: float, bucket_seconds: int) -> li
     return timeline
 
 
-def _latency(conn: sqlite3.Connection, since: float) -> dict:
+def _latency_stats(conn: sqlite3.Connection, since: float, column: str) -> dict:
     rows = conn.execute(
-        "SELECT duration_ms FROM events "
-        "WHERE ts >= ? AND status = 'ok' AND duration_ms IS NOT NULL "
-        "ORDER BY duration_ms",
+        f"SELECT {column} AS value FROM events "
+        f"WHERE ts >= ? AND status = 'ok' AND {column} IS NOT NULL "
+        "ORDER BY value",
         (since,),
     ).fetchall()
-    values = [row["duration_ms"] for row in rows]
+    values = [row["value"] for row in rows]
     if not values:
         return {"count": 0, "avg_ms": None, "p95_ms": None, "max_ms": None}
     p95_index = max(0, math.ceil(0.95 * len(values)) - 1)
@@ -338,6 +349,36 @@ def _latency(conn: sqlite3.Connection, since: float) -> dict:
         "p95_ms": round(values[p95_index], 1),
         "max_ms": round(values[-1], 1),
     }
+
+
+def _latency_timeline(
+    conn: sqlite3.Connection, since: float, bucket_seconds: int
+) -> list[dict]:
+    """Среднее время по бакетам: чистый inference (duration_ms) и
+    от запроса до ответа (total_ms); только успешные ответы."""
+    rows = conn.execute(
+        "SELECT CAST(ts / ? AS INTEGER) * ? AS bucket, COUNT(*) AS count, "
+        "AVG(duration_ms) AS model_avg_ms, AVG(total_ms) AS e2e_avg_ms "
+        "FROM events "
+        "WHERE ts >= ? AND status = 'ok' AND duration_ms IS NOT NULL "
+        "GROUP BY bucket ORDER BY bucket",
+        (bucket_seconds, bucket_seconds, since),
+    ).fetchall()
+    date_format = "%d.%m %H:%M" if bucket_seconds >= 3600 else "%H:%M"
+    timeline = []
+    for row in rows:
+        timeline.append(
+            {
+                "bucket": row["bucket"],
+                "label": datetime.fromtimestamp(row["bucket"]).strftime(date_format),
+                "count": row["count"],
+                "model_avg_ms": round(row["model_avg_ms"], 1),
+                "e2e_avg_ms": round(row["e2e_avg_ms"], 1)
+                if row["e2e_avg_ms"] is not None
+                else None,
+            }
+        )
+    return timeline
 
 
 def _top_users(conn: sqlite3.Connection, since: float) -> list[dict]:

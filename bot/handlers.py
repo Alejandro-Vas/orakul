@@ -37,6 +37,7 @@ def log_message_event(
     text: str,
     duration_ms: float | None = None,
     status: str | None = None,
+    total_ms: float | None = None,
 ) -> None:
     """Пишет событие сообщения в лог бота (SQLite): direction — in или out."""
     author = message.from_user
@@ -55,6 +56,7 @@ def log_message_event(
         duration_ms=duration_ms,
         status=status,
         msg_id=message.message_id,
+        total_ms=total_ms,
     )
 
 
@@ -79,10 +81,24 @@ async def send_long(message: Message, text: str) -> None:
         await message.answer(chunk)
 
 
+def _elapsed_ms(since: float | None) -> float | None:
+    if since is None:
+        return None
+    return (time.time() - since) * 1000
+
+
 async def ask_llm(
-    message: Message, llm: LLMClient, config: Config, system_prompt: str, user_text: str
+    message: Message,
+    llm: LLMClient,
+    config: Config,
+    system_prompt: str,
+    user_text: str,
+    queued_at: float | None = None,
 ) -> None:
-    """Показывает «печатает», дёргает модель, логирует ответ с длительностью, отвечает."""
+    """Показывает «печатает», дёргает модель, логирует ответ с длительностью, отвечает.
+
+    duration_ms — чистое время inference; total_ms — от поступления запроса
+    (постановки в очередь) до готовности ответа."""
     await message.bot.send_chat_action(chat_id=message.chat.id, action=ChatAction.TYPING)
 
     max_chars = config.max_input_chars
@@ -106,6 +122,7 @@ async def ask_llm(
             f"Ошибка модели: {exc}",
             duration_ms=duration_ms,
             status="error",
+            total_ms=_elapsed_ms(queued_at),
         )
         await message.answer(f"Модель не ответила: {exc}")
         return
@@ -113,7 +130,13 @@ async def ask_llm(
     duration_ms = (time.monotonic() - started) * 1000
     cleaned = clean_answer(answer)
     log_message_event(
-        message, config, "out", cleaned or "", duration_ms=duration_ms, status="ok"
+        message,
+        config,
+        "out",
+        cleaned or "",
+        duration_ms=duration_ms,
+        status="ok",
+        total_ms=_elapsed_ms(queued_at),
     )
     await send_long(message, cleaned or "Модель вернула пустой ответ.")
 
@@ -131,7 +154,12 @@ async def on_help(message: Message, config: Config) -> None:
 
 
 @router.message(Command("sum"))
-async def on_summarize(message: Message, llm: LLMClient, config: Config) -> None:
+async def on_summarize(
+    message: Message,
+    llm: LLMClient,
+    config: Config,
+    queued_at: float | None = None,
+) -> None:
     log_message_event(message, config, "in", message.text or "")
     source, count = parse_sum_command(message)
     if source is None:
@@ -144,12 +172,17 @@ async def on_summarize(message: Message, llm: LLMClient, config: Config) -> None
             "или /sum — возьму последние 100 сообщений истории (/sum 500 — последние 500, максимум 1000)."
         )
         return
-    await ask_llm(message, llm, config, SUMMARY_SYSTEM, source)
+    await ask_llm(message, llm, config, SUMMARY_SYSTEM, source, queued_at=queued_at)
 
 
 @router.message(F.text & ~F.text.startswith("/"))
 async def on_plain_text(
-    message: Message, llm: LLMClient, config: Config, me_id: int, me_username: str
+    message: Message,
+    llm: LLMClient,
+    config: Config,
+    me_id: int,
+    me_username: str,
+    queued_at: float | None = None,
 ) -> None:
     """Свободный текст: пишем в БД и историю; отвечаем в личке, в группе — по упоминанию или на ответ."""
     add_to_history(message)
@@ -160,4 +193,6 @@ async def on_plain_text(
     should_reply = is_private or is_reply or is_mention
     if not should_reply:
         return
-    await ask_llm(message, llm, config, ANSWER_SYSTEM, message.text or "")
+    await ask_llm(
+        message, llm, config, ANSWER_SYSTEM, message.text or "", queued_at=queued_at
+    )

@@ -93,6 +93,19 @@ class StorageTest(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertIsNone(rows[0]["answer"])
 
+    def test_answer_carries_total_ms(self):
+        self._log(text="вопрос", msg_id=5)
+        self._log(
+            direction="out",
+            text="ответ",
+            msg_id=5,
+            duration_ms=100.0,
+            status="ok",
+            total_ms=2500.0,
+        )
+        rows = storage.query_logs(self.db)
+        self.assertEqual(rows[0]["answer"]["total_ms"], 2500.0)
+
     def test_out_events_not_in_feed(self):
         self._log(direction="out", text="осиротевший ответ")
         rows = storage.query_logs(self.db)
@@ -232,6 +245,62 @@ class OrphanAnswerTest(unittest.TestCase):
         self.assertIsNone(rows[0]["answer"])
 
 
+class LatencyTimelineTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = str(Path(self.tmp.name) / "lat.db")
+        storage.init_db(self.db)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _seed_out(
+        self, seconds_ago: float, duration_ms: float, total_ms: float | None, status="ok"
+    ):
+        conn = storage.connect(self.db)
+        try:
+            conn.execute(
+                "INSERT INTO events "
+                "(ts, direction, chat_id, text, duration_ms, status, total_ms) "
+                "VALUES (?, 'out', 1, 'ответ', ?, ?, ?)",
+                (time.time() - seconds_ago, duration_ms, status, total_ms),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def test_e2e_stats(self):
+        self._seed_out(60, 100.0, 300.0)
+        self._seed_out(30, 200.0, 400.0)
+        metrics = storage.get_metrics(self.db, minutes=60)
+        self.assertEqual(metrics["e2e"]["count"], 2)
+        self.assertEqual(metrics["e2e"]["avg_ms"], 350.0)
+        self.assertEqual(metrics["latency"]["avg_ms"], 150.0)
+
+    def test_latency_timeline_averages(self):
+        self._seed_out(5, 100.0, 500.0)
+        self._seed_out(5, 300.0, 700.0)
+        timeline = storage.get_metrics(self.db, minutes=15)["latency_timeline"]
+        self.assertEqual(len(timeline), 1)
+        self.assertEqual(timeline[0]["model_avg_ms"], 200.0)
+        self.assertEqual(timeline[0]["e2e_avg_ms"], 600.0)
+        self.assertEqual(timeline[0]["count"], 2)
+
+    def test_latency_timeline_ignores_null_total(self):
+        self._seed_out(5, 100.0, None)
+        timeline = storage.get_metrics(self.db, minutes=15)["latency_timeline"]
+        self.assertEqual(len(timeline), 1)
+        self.assertEqual(timeline[0]["model_avg_ms"], 100.0)
+        self.assertIsNone(timeline[0]["e2e_avg_ms"])
+
+    def test_latency_timeline_skips_errors(self):
+        self._seed_out(5, 100.0, 200.0, status="error")
+        metrics = storage.get_metrics(self.db, minutes=15)
+        self.assertEqual(metrics["latency_timeline"], [])
+        self.assertEqual(metrics["latency"]["count"], 0)
+        self.assertEqual(metrics["e2e"]["count"], 0)
+
+
 class MetricsTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -368,6 +437,12 @@ class MigrationTest(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["text"], "старое")
         self.assertIn("msg_id", rows[0])
+        conn = sqlite3.connect(old_db)
+        try:
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(events)")}
+        finally:
+            conn.close()
+        self.assertIn("total_ms", columns)
 
 
 if __name__ == "__main__":

@@ -194,6 +194,8 @@ class DashboardTest(unittest.TestCase):
         self.assertIn("totals", data)
         self.assertGreaterEqual(len(data["timeline"]), 24)
         self.assertIn("latency", data)
+        self.assertIn("e2e", data)
+        self.assertIn("latency_timeline", data)
         self.assertIn("top_users", data)
 
     def test_api_metrics_window_param(self):

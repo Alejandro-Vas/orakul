@@ -1,5 +1,6 @@
 """Тесты middleware очереди: отсутствие потерь, порядок FIFO, токен-бакет, лимит конкурентности."""
 import asyncio
+import time
 import unittest
 from datetime import datetime, timezone
 
@@ -54,6 +55,22 @@ class UserQueueMiddlewareTest(unittest.IsolatedAsyncioTestCase):
         await middleware(self.handler, make_message(2), {})
         done = await self._wait_until(lambda: len(self.handled) == 2)
         self.assertTrue(done)
+
+    async def test_queued_at_passed_to_handler(self):
+        seen: dict = {}
+
+        async def handler(event, data):
+            seen["queued_at"] = data.get("queued_at")
+
+        middleware = UserQueueMiddleware(
+            max_concurrent=4, rate_limit_seconds=0, rate_limit_burst=3
+        )
+        before = time.time()
+        await middleware(handler, make_message(1), {})
+        done = await self._wait_until(lambda: "queued_at" in seen)
+        self.assertTrue(done)
+        self.assertGreaterEqual(seen["queued_at"], before)
+        self.assertLessEqual(seen["queued_at"], time.time())
 
     async def test_non_message_event_passes(self):
         middleware = UserQueueMiddleware(

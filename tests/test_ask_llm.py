@@ -1,6 +1,7 @@
 """Тесты ask_llm: логирование длительности и статуса ответа модели."""
 import asyncio
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -69,10 +70,12 @@ class AskLlmTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def _ask(self, llm, text="вопрос"):
+    def _ask(self, llm, text="вопрос", queued_at=None):
         message = FakeMessage()
         config = make_config(self.db)
-        asyncio.run(ask_llm(message, llm, config, ANSWER_SYSTEM, text))
+        asyncio.run(
+            ask_llm(message, llm, config, ANSWER_SYSTEM, text, queued_at=queued_at)
+        )
         return message
 
     def _seed_question(self):
@@ -88,7 +91,15 @@ class AskLlmTest(unittest.TestCase):
         answer = rows[0]["answer"]
         self.assertEqual(answer["status"], "ok")
         self.assertGreaterEqual(answer["duration_ms"], 0)
+        self.assertIsNone(answer["total_ms"])
         self.assertEqual(message.answers, ["привет мир"])
+
+    def test_logs_total_ms_from_queue_arrival(self):
+        self._seed_question()
+        queued_at = time.time() - 1.5
+        self._ask(FakeLLM(answer="ок"), queued_at=queued_at)
+        rows = storage.query_logs(self.db)
+        self.assertGreaterEqual(rows[0]["answer"]["total_ms"], 1500.0)
 
     def test_logs_error_with_status(self):
         self._seed_question()

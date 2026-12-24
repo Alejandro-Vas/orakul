@@ -33,16 +33,26 @@
             <button data-minutes="10080">7д</button>
           </div>
           <div class="legend">
-            <span><i class="dot in"></i>вход</span>
-            <span><i class="dot out"></i>ответ</span>
+            <span><i class="line in"></i>вход</span>
+            <span><i class="line out"></i>ответ</span>
             <span><i class="dot err"></i>ошибки</span>
           </div>
         </div>
         <div id="chart"></div>
       </div>
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Время обработки запроса</h2>
+          <div class="legend">
+            <span><i class="line model"></i>модель</span>
+            <span><i class="line e2e"></i>от запроса до ответа</span>
+          </div>
+        </div>
+        <div id="lchart"></div>
+      </div>
       <div class="columns">
         <div class="panel">
-          <h2>Время ответа модели</h2>
+          <h2>Сводка времени</h2>
           <div id="latency"></div>
         </div>
         <div class="panel">
@@ -58,6 +68,7 @@
   <script>
     const cardsEl = document.getElementById("cards");
     const chartEl = document.getElementById("chart");
+    const lchartEl = document.getElementById("lchart");
     const latencyEl = document.getElementById("latency");
     const usersEl = document.getElementById("users");
     const mupdatedEl = document.getElementById("mupdated");
@@ -73,7 +84,7 @@
       return ms >= 1000 ? (ms / 1000).toFixed(1) + " с" : Math.round(ms) + " мс";
     }
 
-    function renderCards(totals, latency) {
+    function renderCards(totals, latency, e2e) {
       const cards = [
         { label: "Сообщений", value: totals.in_count + totals.out_count },
         { label: "Вход / ответ", value: totals.in_count + " / " + totals.out_count },
@@ -81,7 +92,8 @@
         { label: "Чатов", value: totals.chats },
         { label: "Ошибок модели", value: totals.error_count, danger: totals.error_count > 0 },
         { label: "Ср. ответ", value: fmtMs(latency.avg_ms) },
-        { label: "p95 ответ", value: fmtMs(latency.p95_ms) }
+        { label: "p95 ответ", value: fmtMs(latency.p95_ms) },
+        { label: "Ср. до ответа", value: fmtMs(e2e.avg_ms) }
       ];
       cardsEl.innerHTML = cards.map(function (c) {
         return '<div class="card' + (c.danger ? " danger" : "") + '">' +
@@ -100,9 +112,11 @@
       const maxValue = Math.max(1, ...timeline.map(function (t) {
         return Math.max(t.in, t.out);
       }));
-      const slot = plotW / timeline.length;
-      const barW = Math.max(2, Math.min(14, slot * 0.32));
       const baseY = padT + plotH;
+      const xAt = function (i) {
+        return timeline.length > 1 ? padL + i * (plotW / (timeline.length - 1)) : padL + plotW / 2;
+      };
+      const yAt = function (value) { return baseY - (value / maxValue) * plotH; };
       let svg = "";
       [0, 0.5, 1].forEach(function (frac) {
         const y = baseY - frac * plotH;
@@ -112,24 +126,30 @@
           '" fill="#8b949e" font-size="10" text-anchor="end">' +
           Math.round(maxValue * frac) + "</text>";
       });
+      function line(key, color) {
+        const points = timeline.map(function (t, i) {
+          return xAt(i) + "," + yAt(t[key]);
+        });
+        return '<polyline points="' + points.join(" ") +
+          '" fill="none" stroke="' + color + '" stroke-width="2"/>';
+      }
+      svg += line("in", "#58a6ff");
+      svg += line("out", "#3fb950");
       timeline.forEach(function (t, i) {
-        const cx = padL + i * slot + slot / 2;
-        const hIn = (t.in / maxValue) * plotH;
-        const hOut = (t.out / maxValue) * plotH;
-        svg += '<rect x="' + (cx - barW - 1) + '" y="' + (baseY - hIn) +
-          '" width="' + barW + '" height="' + hIn + '" fill="#58a6ff">' +
-          "<title>" + esc(t.label) + " — вход: " + t.in + "</title></rect>";
-        svg += '<rect x="' + (cx + 1) + '" y="' + (baseY - hOut) +
-          '" width="' + barW + '" height="' + hOut + '" fill="#3fb950">' +
-          "<title>" + esc(t.label) + " — ответ: " + t.out + "</title></rect>";
+        svg += '<circle cx="' + xAt(i) + '" cy="' + yAt(t.in) +
+          '" r="3" fill="#58a6ff"><title>' + esc(t.label) +
+          " — вход: " + t.in + "</title></circle>";
+        svg += '<circle cx="' + xAt(i) + '" cy="' + yAt(t.out) +
+          '" r="3" fill="#3fb950"><title>' + esc(t.label) +
+          " — ответ: " + t.out + "</title></circle>";
         if (t.errors > 0) {
-          const dotY = baseY - Math.max(hIn, hOut) - 7;
-          svg += '<circle cx="' + cx + '" cy="' + dotY +
+          const dotY = yAt(Math.max(t.in, t.out)) - 8;
+          svg += '<circle cx="' + xAt(i) + '" cy="' + dotY +
             '" r="3.5" fill="#f85149"><title>' + esc(t.label) +
             " — ошибок: " + t.errors + "</title></circle>";
         }
         if (i % 3 === 0) {
-          svg += '<text x="' + cx + '" y="' + (height - 8) +
+          svg += '<text x="' + xAt(i) + '" y="' + (height - 8) +
             '" fill="#8b949e" font-size="10" text-anchor="middle">' +
             esc(t.label) + "</text>";
         }
@@ -138,16 +158,79 @@
         '" width="100%" role="img">' + svg + "</svg>";
     }
 
-    function renderLatency(latency) {
-      if (latency.count === 0) {
-        latencyEl.innerHTML = '<div class="muted">Модель пока не отвечала — данных о времени нет.</div>';
+    function renderLatencyChart(timeline) {
+      if (timeline.length === 0) {
+        lchartEl.innerHTML = '<div class="muted">Модель пока не отвечала — данных о времени нет.</div>';
         return;
       }
+      const width = 960, height = 220, padL = 44, padR = 10, padT = 14, padB = 30;
+      const plotW = width - padL - padR, plotH = height - padT - padB;
+      const values = [];
+      timeline.forEach(function (t) {
+        values.push(t.model_avg_ms);
+        if (t.e2e_avg_ms != null) values.push(t.e2e_avg_ms);
+      });
+      const maxValue = Math.max(1, ...values);
+      const baseY = padT + plotH;
+      const xAt = function (i) {
+        return timeline.length > 1 ? padL + i * (plotW / (timeline.length - 1)) : padL + plotW / 2;
+      };
+      const yAt = function (ms) { return baseY - (ms / maxValue) * plotH; };
+      let svg = "";
+      [0, 0.5, 1].forEach(function (frac) {
+        const y = baseY - frac * plotH;
+        svg += '<line x1="' + padL + '" y1="' + y + '" x2="' + (width - padR) +
+          '" y2="' + y + '" stroke="#21262d" stroke-width="1"/>';
+        svg += '<text x="' + (padL - 6) + '" y="' + (y + 3) +
+          '" fill="#8b949e" font-size="10" text-anchor="end">' +
+          fmtMs(maxValue * frac) + "</text>";
+      });
+      function line(key, color) {
+        const points = [];
+        timeline.forEach(function (t, i) {
+          if (t[key] != null) points.push(xAt(i) + "," + yAt(t[key]));
+        });
+        if (points.length === 0) return "";
+        return '<polyline points="' + points.join(" ") +
+          '" fill="none" stroke="' + color + '" stroke-width="2"/>';
+      }
+      svg += line("model_avg_ms", "#58a6ff");
+      svg += line("e2e_avg_ms", "#d29922");
+      timeline.forEach(function (t, i) {
+        svg += '<circle cx="' + xAt(i) + '" cy="' + yAt(t.model_avg_ms) +
+          '" r="3" fill="#58a6ff"><title>' + esc(t.label) +
+          " — модель: " + fmtMs(t.model_avg_ms) + "</title></circle>";
+        if (t.e2e_avg_ms != null) {
+          svg += '<circle cx="' + xAt(i) + '" cy="' + yAt(t.e2e_avg_ms) +
+            '" r="3" fill="#d29922"><title>' + esc(t.label) +
+            " — от запроса: " + fmtMs(t.e2e_avg_ms) + "</title></circle>";
+        }
+        if (i % 3 === 0) {
+          svg += '<text x="' + xAt(i) + '" y="' + (height - 8) +
+            '" fill="#8b949e" font-size="10" text-anchor="middle">' +
+            esc(t.label) + "</text>";
+        }
+      });
+      lchartEl.innerHTML = '<svg viewBox="0 0 ' + width + " " + height +
+        '" width="100%" role="img">' + svg + "</svg>";
+    }
+
+    function latencyBlock(title, stats) {
+      if (stats.count === 0) {
+        return '<div class="lat-sub">' + esc(title) + "</div>" +
+          '<div class="muted">Данных нет.</div>';
+      }
+      return '<div class="lat-sub">' + esc(title) + "</div>" +
+        '<div class="lat-row"><span>Среднее</span><b>' + esc(fmtMs(stats.avg_ms)) + "</b></div>" +
+        '<div class="lat-row"><span>p95</span><b>' + esc(fmtMs(stats.p95_ms)) + "</b></div>" +
+        '<div class="lat-row"><span>Максимум</span><b>' + esc(fmtMs(stats.max_ms)) + "</b></div>" +
+        '<div class="lat-row"><span>Запросов за окно</span><b>' + esc(stats.count) + "</b></div>";
+    }
+
+    function renderLatency(latency, e2e) {
       latencyEl.innerHTML =
-        '<div class="lat-row"><span>Среднее</span><b>' + esc(fmtMs(latency.avg_ms)) + "</b></div>" +
-        '<div class="lat-row"><span>p95</span><b>' + esc(fmtMs(latency.p95_ms)) + "</b></div>" +
-        '<div class="lat-row"><span>Максимум</span><b>' + esc(fmtMs(latency.max_ms)) + "</b></div>" +
-        '<div class="lat-row"><span>Запросов за окно</span><b>' + esc(latency.count) + "</b></div>";
+        latencyBlock("Модель (чистый inference)", latency) +
+        latencyBlock("От запроса до ответа (с очередью)", e2e);
     }
 
     function renderUsers(users) {
@@ -169,9 +252,10 @@
         const res = await fetch("/api/metrics?minutes=" + windowMinutes);
         if (res.status === 401) { location.href = "/login"; return; }
         const data = await res.json();
-        renderCards(data.totals, data.latency);
+        renderCards(data.totals, data.latency, data.e2e);
         renderChart(data.timeline);
-        renderLatency(data.latency);
+        renderLatencyChart(data.latency_timeline);
+        renderLatency(data.latency, data.e2e);
         renderUsers(data.top_users);
         mupdatedEl.textContent = "обновлено " + new Date().toLocaleTimeString("ru-RU");
       } catch (err) {
