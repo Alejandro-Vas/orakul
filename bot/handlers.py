@@ -368,11 +368,20 @@ def wisdom_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def _summary_source(message: Message) -> tuple[str | None, int | None]:
-    """Источник для «суммаризуй» из свободного текста: ответ на сообщение или история чата (с числом сообщений)."""
+def _summary_source(message: Message, me_id: int | None = None) -> tuple[str | None, int | None]:
+    """Источник для «суммаризуй» из свободного текста: ответ на сообщение или история чата (с числом сообщений).
+
+    Ответ на сообщение самого бота — это вызов бота, а не цель суммаризации:
+    в этом случае берём историю чата."""
     replied = message.reply_to_message
     if replied is not None and replied.text:
-        return replied.text, None
+        is_bot_reply = (
+            me_id is not None
+            and replied.from_user is not None
+            and replied.from_user.id == me_id
+        )
+        if not is_bot_reply:
+            return replied.text, None
     return (
         history_text(message.chat.id, SUM_DEFAULT),
         history_count(message.chat.id, SUM_DEFAULT),
@@ -385,6 +394,7 @@ async def apply_intents(
     config: Config,
     wants_summary: bool,
     wants_wisdom: bool,
+    me_id: int | None = None,
     queued_at: float | None = None,
 ) -> None:
     """Выполняет распознанные действия: поднять мудрость и/или суммаризовать."""
@@ -394,7 +404,7 @@ async def apply_intents(
         await message.answer(f"🧘 Моя мудрость: {level}. Применяю к ответам.")
     if not wants_summary:
         return
-    source, count = _summary_source(message)
+    source, count = _summary_source(message, me_id)
     if source is None:
         await message.answer(
             "🤔 Не нашёл, что суммаризировать: ответь на сообщение или напиши "
@@ -509,7 +519,8 @@ async def on_plain_text(
         return
     if has_intents:
         await apply_intents(
-            message, llm, config, wants_summary, wants_wisdom, queued_at=queued_at
+            message, llm, config, wants_summary, wants_wisdom,
+            me_id=me_id, queued_at=queued_at,
         )
         return
     author = message.from_user

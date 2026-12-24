@@ -14,11 +14,11 @@ from orakul.config import Config
 
 
 class IntentMessage:
-    def __init__(self, text="", reply_to=None, chat_id=1, chat_type="private"):
+    def __init__(self, text="", reply_to=None, chat_id=1, chat_type="private", author_id=42):
         self.bot = FakeBot()
         self.message_id = 100
         self.chat = SimpleNamespace(id=chat_id, type=chat_type)
-        self.from_user = SimpleNamespace(id=42, username="vasin", full_name="Александр В")
+        self.from_user = SimpleNamespace(id=author_id, username="vasin", full_name="Александр В")
         self.text = text
         self.reply_to_message = reply_to
         self.answers = []
@@ -81,9 +81,22 @@ class ApplyIntentsTest(unittest.TestCase):
         replied = IntentMessage("длинный исходный текст")
         message = IntentMessage("суммаризуй", reply_to=replied)
         llm = FakeLLM(answer="выжимка")
-        asyncio.run(apply_intents(message, llm, self.config, True, False))
+        asyncio.run(apply_intents(message, llm, self.config, True, False, me_id=7))
         self.assertEqual(llm.last_user_content, "длинный исходный текст")
         self.assertEqual(message.answers, ["выжимка"])
+
+    def test_reply_to_bot_message_summarizes_chat_history(self):
+        history.CHAT_HISTORY[1] = deque(["а", "б", "в"], maxlen=history.HISTORY_LIMIT)
+        bot_message = IntentMessage("предыдущее сообщение бота", author_id=7)
+        message = IntentMessage(
+            "суммаризуй", reply_to=bot_message, chat_type="supergroup"
+        )
+        llm = FakeLLM(answer="выжимка")
+        asyncio.run(apply_intents(message, llm, self.config, True, False, me_id=7))
+        self.assertEqual(len(message.answers), 1)
+        self.assertTrue(any(message.answers[0].startswith(i) for i in SUMMARY_INTROS))
+        self.assertIn("3 сообщения:", message.answers[0])
+        self.assertEqual(llm.last_user_content, "а\nб\nв")
 
     def test_summary_from_history_gets_intro_with_count(self):
         history.CHAT_HISTORY[1] = deque(["а", "б", "в"], maxlen=history.HISTORY_LIMIT)
