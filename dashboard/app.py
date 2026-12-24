@@ -67,6 +67,13 @@ def create_app(config: Config) -> FastAPI:
         )
         return JSONResponse({"logs": logs})
 
+    @app.get("/api/metrics")
+    async def api_metrics(request: Request, hours: int = 24):
+        if not is_authed(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        bounded_hours = max(1, min(hours, 168))
+        return JSONResponse(storage.get_metrics(config.db_path, hours=bounded_hours))
+
     return app
 
 

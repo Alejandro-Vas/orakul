@@ -1,5 +1,7 @@
-"""Тесты хранилища: init_db, log_event, query_logs."""
+"""Тесты хранилища: init_db, log_event, query_logs, метрики, миграция."""
+import sqlite3
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -73,6 +75,118 @@ class StorageTest(unittest.TestCase):
     def test_empty_query(self):
         rows = storage.query_logs(self.db)
         self.assertEqual(rows, [])
+
+
+class MetricsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = str(Path(self.tmp.name) / "metrics.db")
+        storage.init_db(self.db)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _seed(
+        self,
+        *,
+        direction="in",
+        user_id=None,
+        username=None,
+        duration_ms=None,
+        status=None,
+        chat_id=1,
+    ):
+        conn = storage.connect(self.db)
+        try:
+            conn.execute(
+                "INSERT INTO events "
+                "(ts, direction, user_id, username, chat_id, text, duration_ms, status) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (time.time(), direction, user_id, username, chat_id, "текст", duration_ms, status),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def test_totals(self):
+        self._seed(direction="in", user_id=1, username="a")
+        self._seed(direction="in", user_id=2, username="b")
+        self._seed(direction="out", user_id=1, username="a", duration_ms=100.0, status="ok")
+        self._seed(direction="out", user_id=1, username="a", duration_ms=50.0, status="error")
+        totals = storage.get_metrics(self.db)["totals"]
+        self.assertEqual(totals["in_count"], 2)
+        self.assertEqual(totals["out_count"], 2)
+        self.assertEqual(totals["error_count"], 1)
+        self.assertEqual(totals["users"], 2)
+        self.assertEqual(totals["chats"], 1)
+
+    def test_timeline_covers_window(self):
+        timeline = storage.get_metrics(self.db, hours=24)["timeline"]
+        self.assertGreaterEqual(len(timeline), 24)
+        self.assertLessEqual(len(timeline), 25)
+        self.assertIn("label", timeline[-1])
+
+    def test_timeline_counts_current_hour(self):
+        self._seed(direction="in", user_id=1)
+        self._seed(direction="out", user_id=1, status="ok", duration_ms=10.0)
+        last = storage.get_metrics(self.db, hours=24)["timeline"][-1]
+        self.assertEqual(last["in"], 1)
+        self.assertEqual(last["out"], 1)
+
+    def test_latency_stats(self):
+        for ms in (100.0, 200.0, 300.0):
+            self._seed(direction="out", status="ok", duration_ms=ms)
+        latency = storage.get_metrics(self.db)["latency"]
+        self.assertEqual(latency["count"], 3)
+        self.assertEqual(latency["avg_ms"], 200.0)
+        self.assertEqual(latency["max_ms"], 300.0)
+        self.assertEqual(latency["p95_ms"], 300.0)
+
+    def test_latency_empty(self):
+        latency = storage.get_metrics(self.db)["latency"]
+        self.assertEqual(
+            latency,
+            {"count": 0, "avg_ms": None, "p95_ms": None, "max_ms": None},
+        )
+
+    def test_top_users(self):
+        for _ in range(3):
+            self._seed(direction="in", user_id=1, username="busy")
+        self._seed(direction="in", user_id=2, username="rare")
+        top = storage.get_metrics(self.db)["top_users"]
+        self.assertEqual(top[0]["username"], "busy")
+        self.assertEqual(top[0]["messages"], 3)
+        self.assertEqual(top[1]["username"], "rare")
+
+
+class MigrationTest(unittest.TestCase):
+    def test_init_db_adds_columns_to_old_schema(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        old_db = str(Path(tmp.name) / "old.db")
+
+        conn = sqlite3.connect(old_db)
+        try:
+            conn.execute(
+                "CREATE TABLE events ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, "
+                "direction TEXT NOT NULL, user_id INTEGER, username TEXT, "
+                "full_name TEXT, chat_id INTEGER NOT NULL, chat_type TEXT, text TEXT)"
+            )
+            conn.execute(
+                "INSERT INTO events (ts, direction, chat_id, text) "
+                "VALUES (1.0, 'in', 7, 'старое')"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        storage.init_db(old_db)
+        rows = storage.query_logs(old_db)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["text"], "старое")
+        self.assertIn("duration_ms", rows[0])
+        self.assertIn("status", rows[0])
 
 
 if __name__ == "__main__":

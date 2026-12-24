@@ -1,4 +1,6 @@
 """Хендлеры: команды и ответы на сообщения."""
+import time
+
 from aiogram import F, Router
 from aiogram.enums import ChatAction
 from aiogram.filters import Command, CommandStart
@@ -28,7 +30,14 @@ HELP_TEXT = (
 )
 
 
-def log_message_event(message: Message, config: Config, direction: str, text: str) -> None:
+def log_message_event(
+    message: Message,
+    config: Config,
+    direction: str,
+    text: str,
+    duration_ms: float | None = None,
+    status: str | None = None,
+) -> None:
     """Пишет событие сообщения в лог бота (SQLite): direction — in или out."""
     author = message.from_user
     author_id = author.id if author else None
@@ -43,6 +52,8 @@ def log_message_event(message: Message, config: Config, direction: str, text: st
         username=author_username,
         full_name=author_full_name,
         chat_type=message.chat.type,
+        duration_ms=duration_ms,
+        status=status,
     )
 
 
@@ -70,13 +81,14 @@ async def send_long(message: Message, text: str) -> None:
 async def ask_llm(
     message: Message, llm: LLMClient, config: Config, system_prompt: str, user_text: str
 ) -> None:
-    """Показывает «печатает», дёргает модель, логирует ответ, отвечает (или сообщением об ошибке)."""
+    """Показывает «печатает», дёргает модель, логирует ответ с длительностью, отвечает."""
     await message.bot.send_chat_action(chat_id=message.chat.id, action=ChatAction.TYPING)
 
     max_chars = config.max_input_chars
     if len(user_text) > max_chars:
         user_text = user_text[:max_chars] + "\n…(входной текст обрезан)"
 
+    started = time.monotonic()
     try:
         answer = await llm.chat(
             messages=[
@@ -85,11 +97,23 @@ async def ask_llm(
             ]
         )
     except LLMError as exc:
+        duration_ms = (time.monotonic() - started) * 1000
+        log_message_event(
+            message,
+            config,
+            "out",
+            f"Ошибка модели: {exc}",
+            duration_ms=duration_ms,
+            status="error",
+        )
         await message.answer(f"Модель не ответила: {exc}")
         return
 
+    duration_ms = (time.monotonic() - started) * 1000
     cleaned = clean_answer(answer)
-    log_message_event(message, config, "out", cleaned or "")
+    log_message_event(
+        message, config, "out", cleaned or "", duration_ms=duration_ms, status="ok"
+    )
     await send_long(message, cleaned or "Модель вернула пустой ответ.")
 
 

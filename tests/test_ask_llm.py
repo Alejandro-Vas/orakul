@@ -1,0 +1,102 @@
+"""Тесты ask_llm: логирование длительности и статуса ответа модели."""
+import asyncio
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from bot.handlers import ask_llm
+from orakul import storage
+from orakul.config import Config
+from orakul.llm import LLMError
+from orakul.prompts import ANSWER_SYSTEM
+
+
+class FakeBot:
+    async def send_chat_action(self, chat_id, action):
+        pass
+
+
+class FakeMessage:
+    def __init__(self):
+        self.bot = FakeBot()
+        self.chat = SimpleNamespace(id=1, type="private")
+        self.from_user = SimpleNamespace(id=42, username="vasin", full_name="Александр В")
+        self.answers = []
+
+    async def answer(self, text):
+        self.answers.append(text)
+
+
+class FakeLLM:
+    def __init__(self, answer="", error=None):
+        self._answer = answer
+        self._error = error
+        self.last_user_content = None
+
+    async def chat(self, messages, **kwargs):
+        if self._error is not None:
+            raise self._error
+        self.last_user_content = messages[-1]["content"]
+        return self._answer
+
+
+def make_config(db_path: str) -> Config:
+    return Config(
+        bot_token=None,
+        llm_base_url="http://127.0.0.1:9999",
+        llm_model="test-model",
+        llm_timeout=1.0,
+        max_input_chars=10,
+        max_concurrent_updates=4,
+        rate_limit_seconds=0,
+        db_path=db_path,
+        dashboard_password=None,
+        dashboard_secret=None,
+        dashboard_host="127.0.0.1",
+        dashboard_port=8090,
+    )
+
+
+class AskLlmTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = str(Path(self.tmp.name) / "ask.db")
+        storage.init_db(self.db)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _ask(self, llm, text="вопрос"):
+        message = FakeMessage()
+        config = make_config(self.db)
+        asyncio.run(ask_llm(message, llm, config, ANSWER_SYSTEM, text))
+        return message
+
+    def _out_events(self):
+        return [row for row in storage.query_logs(self.db) if row["direction"] == "out"]
+
+    def test_logs_ok_with_duration(self):
+        message = self._ask(FakeLLM(answer="привет **мир**"))
+        out = self._out_events()
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["status"], "ok")
+        self.assertGreaterEqual(out[0]["duration_ms"], 0)
+        self.assertEqual(message.answers, ["привет мир"])
+
+    def test_logs_error_with_status(self):
+        message = self._ask(FakeLLM(error=LLMError("сервер упал")))
+        out = self._out_events()
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["status"], "error")
+        self.assertIn("сервер упал", out[0]["text"])
+        self.assertEqual(message.answers, ["Модель не ответила: сервер упал"])
+
+    def test_truncates_long_input(self):
+        llm = FakeLLM(answer="ок")
+        self._ask(llm, text="очень-очень-очень-длинный входной текст")
+        self.assertIn("обрезан", llm.last_user_content)
+
+
+if __name__ == "__main__":
+    unittest.main()

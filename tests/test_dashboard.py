@@ -90,6 +90,21 @@ class DashboardTest(unittest.TestCase):
         res = self.client.get("/api/logs")
         self.assertEqual(res.status_code, 401)
 
+    def test_api_metrics_unauthorized(self):
+        res = self.client.get("/api/metrics")
+        self.assertEqual(res.status_code, 401)
+
+    def test_api_metrics_with_session(self):
+        self.client.post("/login", data={"password": PASSWORD})
+        res = self.client.get("/api/metrics")
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertEqual(data["window_hours"], 24)
+        self.assertIn("totals", data)
+        self.assertGreaterEqual(len(data["timeline"]), 24)
+        self.assertIn("latency", data)
+        self.assertIn("top_users", data)
+
 
 if __name__ == "__main__":
     unittest.main()

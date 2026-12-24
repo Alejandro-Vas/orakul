@@ -1,6 +1,8 @@
-"""SQLite-хранилище событий бота: запись и выборка логов."""
+"""SQLite-хранилище событий бота: запись, выборка логов и агрегаты метрик."""
+import math
 import sqlite3
 import time
+from datetime import datetime
 from pathlib import Path
 
 MAX_TEXT_CHARS = 2000
@@ -15,11 +17,18 @@ CREATE TABLE IF NOT EXISTS events (
     full_name TEXT,
     chat_id INTEGER NOT NULL,
     chat_type TEXT,
-    text TEXT
+    text TEXT,
+    duration_ms REAL,
+    status TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_events_user ON events(user_id);
 CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts);
 """
+
+NEW_COLUMNS = (
+    ("duration_ms", "ALTER TABLE events ADD COLUMN duration_ms REAL"),
+    ("status", "ALTER TABLE events ADD COLUMN status TEXT"),
+)
 
 
 def connect(db_path: str) -> sqlite3.Connection:
@@ -35,9 +44,18 @@ def init_db(db_path: str) -> None:
     conn = connect(db_path)
     try:
         conn.executescript(SCHEMA)
+        _add_missing_columns(conn)
         conn.commit()
     finally:
         conn.close()
+
+
+def _add_missing_columns(conn: sqlite3.Connection) -> None:
+    """Добавляет колонки, появившиеся в схеме после создания старой БД."""
+    existing = {row["name"] for row in conn.execute("PRAGMA table_info(events)")}
+    for name, ddl in NEW_COLUMNS:
+        if name not in existing:
+            conn.execute(ddl)
 
 
 def log_event(
@@ -50,14 +68,17 @@ def log_event(
     username: str | None = None,
     full_name: str | None = None,
     chat_type: str | None = None,
+    duration_ms: float | None = None,
+    status: str | None = None,
 ) -> None:
     truncated = (text or "")[:MAX_TEXT_CHARS]
     conn = connect(db_path)
     try:
         conn.execute(
             "INSERT INTO events "
-            "(ts, direction, user_id, username, full_name, chat_id, chat_type, text) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "(ts, direction, user_id, username, full_name, chat_id, chat_type, text, "
+            "duration_ms, status) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 time.time(),
                 direction,
@@ -67,6 +88,8 @@ def log_event(
                 chat_id,
                 chat_type,
                 truncated,
+                duration_ms,
+                status,
             ),
         )
         conn.commit()
@@ -82,7 +105,7 @@ def query_logs(
 ) -> list[dict]:
     columns = (
         "id, ts, direction, user_id, username, full_name, "
-        "chat_id, chat_type, text"
+        "chat_id, chat_type, text, duration_ms, status"
     )
     sql = f"SELECT {columns} FROM events"
     params: list[object] = []
@@ -102,3 +125,97 @@ def query_logs(
         return [dict(row) for row in rows]
     finally:
         conn.close()
+
+
+def get_metrics(db_path: str, *, hours: int = 24) -> dict:
+    """Агрегаты для дашборда: итог за окно, почасовая активность, латентность, топ юзеров."""
+    since = time.time() - hours * 3600
+    conn = connect(db_path)
+    try:
+        totals = _totals(conn, since)
+        timeline = _timeline(conn, since, hours)
+        latency = _latency(conn, since)
+        top_users = _top_users(conn, since)
+    finally:
+        conn.close()
+    return {
+        "window_hours": hours,
+        "totals": totals,
+        "timeline": timeline,
+        "latency": latency,
+        "top_users": top_users,
+    }
+
+
+def _totals(conn: sqlite3.Connection, since: float) -> dict:
+    row = conn.execute(
+        "SELECT "
+        "COALESCE(SUM(direction = 'in'), 0) AS in_count, "
+        "COALESCE(SUM(direction = 'out'), 0) AS out_count, "
+        "COALESCE(SUM(status = 'error'), 0) AS error_count, "
+        "COUNT(DISTINCT user_id) AS users, "
+        "COUNT(DISTINCT chat_id) AS chats "
+        "FROM events WHERE ts >= ?",
+        (since,),
+    ).fetchone()
+    return dict(row)
+
+
+def _timeline(conn: sqlite3.Connection, since: float, hours: int) -> list[dict]:
+    rows = conn.execute(
+        "SELECT CAST(ts / 3600 AS INTEGER) * 3600 AS bucket, "
+        "COALESCE(SUM(direction = 'in'), 0) AS in_count, "
+        "COALESCE(SUM(direction = 'out'), 0) AS out_count, "
+        "COALESCE(SUM(status = 'error'), 0) AS error_count "
+        "FROM events WHERE ts >= ? GROUP BY bucket ORDER BY bucket",
+        (since,),
+    ).fetchall()
+    by_bucket = {row["bucket"]: row for row in rows}
+
+    start_bucket = int(since / 3600) * 3600
+    end_bucket = int(time.time() / 3600) * 3600
+    timeline = []
+    bucket = start_bucket
+    while bucket <= end_bucket:
+        row = by_bucket.get(bucket)
+        timeline.append(
+            {
+                "hour": bucket,
+                "label": datetime.fromtimestamp(bucket).strftime("%d.%m %H:%M"),
+                "in": row["in_count"] if row else 0,
+                "out": row["out_count"] if row else 0,
+                "errors": row["error_count"] if row else 0,
+            }
+        )
+        bucket += 3600
+    return timeline
+
+
+def _latency(conn: sqlite3.Connection, since: float) -> dict:
+    rows = conn.execute(
+        "SELECT duration_ms FROM events "
+        "WHERE ts >= ? AND status = 'ok' AND duration_ms IS NOT NULL "
+        "ORDER BY duration_ms",
+        (since,),
+    ).fetchall()
+    values = [row["duration_ms"] for row in rows]
+    if not values:
+        return {"count": 0, "avg_ms": None, "p95_ms": None, "max_ms": None}
+    p95_index = max(0, math.ceil(0.95 * len(values)) - 1)
+    return {
+        "count": len(values),
+        "avg_ms": round(sum(values) / len(values), 1),
+        "p95_ms": round(values[p95_index], 1),
+        "max_ms": round(values[-1], 1),
+    }
+
+
+def _top_users(conn: sqlite3.Connection, since: float) -> list[dict]:
+    rows = conn.execute(
+        "SELECT user_id, username, full_name, COUNT(*) AS messages "
+        "FROM events "
+        "WHERE ts >= ? AND direction = 'in' AND user_id IS NOT NULL "
+        "GROUP BY user_id ORDER BY messages DESC LIMIT 5",
+        (since,),
+    ).fetchall()
+    return [dict(row) for row in rows]
