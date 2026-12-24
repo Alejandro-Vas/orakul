@@ -22,6 +22,7 @@
   <main>
     <section>
       <div class="cards" id="cards"></div>
+      <div class="columns">
       <div class="panel">
         <div class="panel-head">
           <h2>Активность</h2>
@@ -49,6 +50,7 @@
           </div>
         </div>
         <div id="lchart"></div>
+      </div>
       </div>
       <div class="columns">
         <div class="panel">
@@ -107,7 +109,7 @@
         chartEl.innerHTML = '<div class="muted">Нет данных</div>';
         return;
       }
-      const width = 960, height = 240, padL = 34, padR = 10, padT = 14, padB = 30;
+      const width = 480, height = 190, padL = 30, padR = 8, padT = 12, padB = 26;
       const plotW = width - padL - padR, plotH = height - padT - padB;
       const maxValue = Math.max(1, ...timeline.map(function (t) {
         return Math.max(t.in, t.out);
@@ -163,7 +165,7 @@
         lchartEl.innerHTML = '<div class="muted">Модель пока не отвечала — данных о времени нет.</div>';
         return;
       }
-      const width = 960, height = 220, padL = 44, padR = 10, padT = 14, padB = 30;
+      const width = 480, height = 190, padL = 36, padR = 8, padT = 12, padB = 26;
       const plotW = width - padL - padR, plotH = height - padT - padB;
       const values = [];
       timeline.forEach(function (t) {
