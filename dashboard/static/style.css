@@ -100,5 +100,8 @@ td.actions { white-space:nowrap; }
 .field-value { word-wrap:break-word; }
 .modal-text { margin-top:6px; white-space:pre-wrap; word-wrap:break-word; color:#c9d1d9; }
 tr.out td.txt { color:#c9d1d9; }
+.pager { display:flex; align-items:center; gap:10px; padding:10px 16px; }
+.pager button:disabled { opacity:0.45; cursor:default; }
+.page-label { color:#8b949e; font-size:12px; }
 #status { padding:10px 16px; color:#8b949e; font-size:12px; }
 .empty { padding:24px 16px; color:#8b949e; }

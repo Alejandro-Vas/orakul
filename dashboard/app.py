@@ -80,14 +80,19 @@ def create_app(config: Config) -> FastAPI:
         return HTMLResponse(render("metrics.html"))
 
     @app.get("/api/logs")
-    async def api_logs(request: Request, user: str = "", limit: int = 200):
+    async def api_logs(request: Request, user: str = "", limit: int = 200, offset: int = 0):
         if not is_authed(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         bounded_limit = max(1, min(limit, 1000))
+        bounded_offset = max(0, offset)
         logs = storage.query_logs(
-            config.db_path, user_filter=user or None, limit=bounded_limit
+            config.db_path,
+            user_filter=user or None,
+            limit=bounded_limit,
+            offset=bounded_offset,
         )
-        return JSONResponse({"logs": logs})
+        total = storage.count_logs(config.db_path, user_filter=user or None)
+        return JSONResponse({"logs": logs, "total": total})
 
     @app.delete("/api/logs/{event_id}")
     async def api_delete_log(request: Request, event_id: int):

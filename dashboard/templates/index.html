@@ -27,6 +27,19 @@
       </thead>
       <tbody id="rows"></tbody>
     </table>
+    <div class="pager" id="pager" hidden>
+      <button class="btn-secondary" id="prev-page">← Назад</button>
+      <span class="page-label" id="page-label"></span>
+      <button class="btn-secondary" id="next-page">Вперёд →</button>
+      <div class="seg" id="pagesize">
+        <button data-size="5">5</button>
+        <button data-size="10">10</button>
+        <button data-size="15">15</button>
+        <button data-size="20">20</button>
+        <button data-size="50" class="active">50</button>
+        <button data-size="100">100</button>
+      </div>
+    </div>
     <div id="status"></div>
   </main>
   <div class="modal-overlay" id="modal" hidden>
@@ -62,6 +75,14 @@
     const modalBodyEl = document.getElementById("modal-body");
     let logTimer = null;
     let rowsById = {};
+    const pagerEl = document.getElementById("pager");
+    const pageLabelEl = document.getElementById("page-label");
+    const prevPageEl = document.getElementById("prev-page");
+    const nextPageEl = document.getElementById("next-page");
+    const pageSizeEl = document.getElementById("pagesize");
+    const PAGE_SIZE_KEY = "orakul.logs.pagesize";
+    let pageSize = parseInt(localStorage.getItem(PAGE_SIZE_KEY) || "50", 10);
+    let currentPage = 1;
 
     const DETAIL_ICON =
       '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" ' +
@@ -98,14 +119,31 @@
       return who ? esc(who) : esc(row.user_id == null ? "—" : row.user_id);
     }
 
+    function updatePager(total) {
+      const totalPages = Math.max(1, Math.ceil(total / pageSize));
+      pageLabelEl.textContent = "Стр. " + currentPage + " из " + totalPages;
+      prevPageEl.disabled = currentPage <= 1;
+      nextPageEl.disabled = currentPage >= totalPages;
+      pagerEl.hidden = total === 0;
+    }
+
     async function loadLogs() {
       const user = filterEl.value.trim();
-      const url = "/api/logs?limit=200&user=" + encodeURIComponent(user);
+      const offset = (currentPage - 1) * pageSize;
+      const url = "/api/logs?limit=" + pageSize + "&offset=" + offset +
+        "&user=" + encodeURIComponent(user);
       try {
         const res = await fetch(url);
         if (res.status === 401) { location.href = "/login"; return; }
         const data = await res.json();
         const rows = data.logs || [];
+        const total = data.total || 0;
+        const totalPages = Math.max(1, Math.ceil(total / pageSize));
+        if (currentPage > totalPages) {
+          currentPage = totalPages;
+          return loadLogs();
+        }
+        updatePager(total);
         if (rows.length === 0) {
           rowsEl.innerHTML = "";
           rowsById = {};
@@ -129,8 +167,8 @@
         }
         rowsById = nextRowsById;
         rowsEl.innerHTML = html;
-        statusEl.textContent = "Вопросов: " + rows.length +
-          " · обновлено " + new Date().toLocaleTimeString("ru-RU");
+        statusEl.textContent = "Записей: " + total + " · стр. " + currentPage +
+          " из " + totalPages + " · обновлено " + new Date().toLocaleTimeString("ru-RU");
       } catch (err) {
         statusEl.textContent = "Ошибка загрузки: " + err;
       }
@@ -251,9 +289,39 @@
       if (autoEl.checked) { logTimer = setInterval(loadLogs, 3000); }
     }
 
-    filterEl.addEventListener("input", loadLogs);
+    function setActivePageSize() {
+      for (const btn of pageSizeEl.querySelectorAll("button")) {
+        const isActive = Number(btn.dataset.size) === pageSize;
+        btn.classList.toggle("active", isActive);
+      }
+    }
+
+    prevPageEl.addEventListener("click", function () {
+      if (currentPage > 1) {
+        currentPage -= 1;
+        loadLogs();
+      }
+    });
+    nextPageEl.addEventListener("click", function () {
+      currentPage += 1;
+      loadLogs();
+    });
+    pageSizeEl.addEventListener("click", function (ev) {
+      const btn = ev.target.closest("button");
+      if (!btn) return;
+      pageSize = Number(btn.dataset.size);
+      localStorage.setItem(PAGE_SIZE_KEY, String(pageSize));
+      setActivePageSize();
+      currentPage = 1;
+      loadLogs();
+    });
+    filterEl.addEventListener("input", function () {
+      currentPage = 1;
+      loadLogs();
+    });
     document.getElementById("refresh").addEventListener("click", loadLogs);
     autoEl.addEventListener("change", scheduleLogs);
+    setActivePageSize();
     loadLogs();
     scheduleLogs();
   </script>

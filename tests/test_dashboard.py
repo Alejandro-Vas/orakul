@@ -157,6 +157,41 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(logs[0]["answer"]["text"], "ответ бота")
         self.assertEqual(logs[0]["answer"]["status"], "ok")
 
+    def test_api_logs_pagination(self):
+        for i in range(60):
+            storage.log_event(
+                self.db,
+                direction="in",
+                chat_id=1,
+                text=f"вопрос {i}",
+                user_id=42,
+                username="vasin",
+            )
+        self.client.post("/login", data={"password": PASSWORD})
+        page1 = self.client.get("/api/logs?limit=50&offset=0").json()
+        self.assertEqual(len(page1["logs"]), 50)
+        self.assertEqual(page1["total"], 60)
+        page2 = self.client.get("/api/logs?limit=50&offset=50").json()
+        self.assertEqual(len(page2["logs"]), 10)
+        self.assertEqual(page2["total"], 60)
+        self.assertEqual(page1["logs"][0]["id"], 60)
+        self.assertEqual(page2["logs"][-1]["id"], 1)
+
+    def test_api_logs_pagination_with_filter(self):
+        for i in range(3):
+            storage.log_event(
+                self.db, direction="in", chat_id=1, text=f"а{i}", user_id=1, username="one"
+            )
+        for i in range(4):
+            storage.log_event(
+                self.db, direction="in", chat_id=1, text=f"б{i}", user_id=2, username="two"
+            )
+        self.client.post("/login", data={"password": PASSWORD})
+        data = self.client.get("/api/logs?user=two&limit=20&offset=0").json()
+        self.assertEqual(data["total"], 4)
+        self.assertEqual(len(data["logs"]), 4)
+        self.assertTrue(all(row["username"] == "two" for row in data["logs"]))
+
     def test_logout_clears_session(self):
         self.client.post("/login", data={"password": PASSWORD})
         res = self.client.get("/logout", follow_redirects=False)

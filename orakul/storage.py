@@ -96,29 +96,44 @@ def delete_event(db_path: str, event_id: int) -> int:
         conn.close()
 
 
+def _user_filter_sql(user_filter: str | None) -> tuple[str, list[object]]:
+    if not user_filter:
+        return "", []
+    needle = f"%{user_filter}%"
+    return (
+        " AND (username LIKE ? OR full_name LIKE ? "
+        "OR CAST(user_id AS TEXT) LIKE ?)",
+        [needle, needle, needle],
+    )
+
+
+def count_logs(db_path: str, *, user_filter: str | None = None) -> int:
+    """Сколько всего вопросов под фильтром — для пагинации."""
+    filter_sql, params = _user_filter_sql(user_filter)
+    sql = f"SELECT COUNT(*) FROM events WHERE direction = 'in'{filter_sql}"
+    conn = connect(db_path)
+    try:
+        return int(conn.execute(sql, params).fetchone()[0])
+    finally:
+        conn.close()
+
+
 def query_logs(
     db_path: str,
     *,
     user_filter: str | None = None,
     limit: int = 200,
+    offset: int = 0,
 ) -> list[dict]:
     """Лента вопросов: входящие сообщения с привязанным ответом бота (или None)."""
     columns = (
         "id, ts, direction, user_id, username, full_name, "
         "chat_id, chat_type, text, msg_id"
     )
-    sql = f"SELECT {columns} FROM events WHERE direction = 'in'"
-    params: list[object] = []
-    has_filter = bool(user_filter)
-    if has_filter:
-        needle = f"%{user_filter}%"
-        sql += (
-            " AND (username LIKE ? OR full_name LIKE ? "
-            "OR CAST(user_id AS TEXT) LIKE ?)"
-        )
-        params.extend([needle, needle, needle])
-    sql += " ORDER BY id DESC LIMIT ?"
-    params.append(limit)
+    filter_sql, params = _user_filter_sql(user_filter)
+    sql = f"SELECT {columns} FROM events WHERE direction = 'in'{filter_sql}"
+    sql += " ORDER BY id DESC LIMIT ? OFFSET ?"
+    params.extend([limit, offset])
     conn = connect(db_path)
     try:
         rows = [dict(row) for row in conn.execute(sql, params).fetchall()]
