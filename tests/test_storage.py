@@ -76,6 +76,37 @@ class StorageTest(unittest.TestCase):
         rows = storage.query_logs(self.db)
         self.assertEqual(rows, [])
 
+    def test_answer_paired_by_msg_id(self):
+        self._log(text="вопрос", msg_id=7)
+        self._log(
+            direction="out", text="ответ", msg_id=7, duration_ms=100.0, status="ok"
+        )
+        rows = storage.query_logs(self.db)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["answer"]["text"], "ответ")
+        self.assertEqual(rows[0]["answer"]["duration_ms"], 100.0)
+        self.assertEqual(rows[0]["answer"]["status"], "ok")
+
+    def test_question_without_answer(self):
+        self._log(text="вопрос без ответа", msg_id=7)
+        rows = storage.query_logs(self.db)
+        self.assertEqual(len(rows), 1)
+        self.assertIsNone(rows[0]["answer"])
+
+    def test_out_events_not_in_feed(self):
+        self._log(direction="out", text="осиротевший ответ")
+        rows = storage.query_logs(self.db)
+        self.assertEqual(rows, [])
+
+    def test_answer_pairing_across_chats(self):
+        self._log(chat_id=1, text="вопрос из группы", msg_id=7)
+        self._log(chat_id=2, text="другой чат", msg_id=7)
+        self._log(chat_id=2, direction="out", text="ответ из чата 2", msg_id=7)
+        rows = storage.query_logs(self.db)
+        by_chat = {row["chat_id"]: row for row in rows}
+        self.assertIsNone(by_chat[1]["answer"])
+        self.assertEqual(by_chat[2]["answer"]["text"], "ответ из чата 2")
+
 
 class MetricsTest(unittest.TestCase):
     def setUp(self):
@@ -212,8 +243,7 @@ class MigrationTest(unittest.TestCase):
         rows = storage.query_logs(old_db)
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["text"], "старое")
-        self.assertIn("duration_ms", rows[0])
-        self.assertIn("status", rows[0])
+        self.assertIn("msg_id", rows[0])
 
 
 if __name__ == "__main__":

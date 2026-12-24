@@ -23,7 +23,7 @@
   <main>
     <table class="logs">
       <thead>
-        <tr><th>Время</th><th>Напр</th><th>Юзер</th><th>Чат</th><th>Текст</th></tr>
+        <tr><th>Время</th><th>Юзер</th><th>Чат</th><th>Вопрос</th><th></th></tr>
       </thead>
       <tbody id="rows"></tbody>
     </table>
@@ -35,6 +35,8 @@
     const autoEl = document.getElementById("auto");
     const statusEl = document.getElementById("status");
     let logTimer = null;
+    let answers = {};
+    const expanded = new Set();
 
     function esc(value) {
       return String(value == null ? "" : value)
@@ -46,11 +48,27 @@
       return new Date(ts * 1000).toLocaleString("ru-RU");
     }
 
+    function fmtMs(ms) {
+      if (ms == null) return "";
+      return ms >= 1000 ? (ms / 1000).toFixed(1) + " с" : Math.round(ms) + " мс";
+    }
+
     function userLabel(row) {
       const name = row.full_name || "";
       const handle = row.username ? "@" + row.username : "";
       const who = [name, handle].filter(Boolean).join(" ");
       return who ? esc(who) : esc(row.user_id == null ? "—" : row.user_id);
+    }
+
+    function answerRowHtml(id) {
+      const answer = answers[id];
+      if (!answer) return "";
+      const isError = answer.status === "error";
+      const badgeClass = isError ? "error" : "out";
+      const badgeText = (isError ? "ошибка" : "ответ") + (fmtMs(answer.duration_ms) ? " · " + fmtMs(answer.duration_ms) : "");
+      return '<tr class="answer-row"><td></td><td></td><td></td>' +
+        '<td colspan="2"><span class="badge ' + esc(badgeClass) + '">' + esc(badgeText) + "</span>" +
+        '<div class="answer-text">' + esc(answer.text || "") + "</div></td></tr>";
     }
 
     async function loadLogs() {
@@ -67,23 +85,50 @@
             (user ? " по фильтру «" + esc(user) + "»" : "") + "</div>";
           return;
         }
-        rowsEl.innerHTML = rows.map(function (r) {
-          const isError = r.status === "error";
-          const dir = isError ? "ошибка" : (r.direction === "in" ? "вход" : "ответ");
-          const badgeClass = r.direction + (isError ? " error" : "");
-          return '<tr class="' + esc(r.direction) + '">' +
-            '<td class="t">' + esc(fmtTime(r.ts)) + '</td>' +
-            '<td><span class="badge ' + esc(badgeClass) + '">' + esc(dir) + '</span></td>' +
-            '<td>' + userLabel(r) + '</td>' +
-            '<td class="t">' + esc(r.chat_type || "") + ' ' + esc(r.chat_id) + '</td>' +
-            '<td class="txt">' + esc(r.text || "") + '</td></tr>';
-        }).join("");
-        statusEl.textContent = "Записей: " + rows.length +
+        const nextAnswers = {};
+        let html = "";
+        for (const r of rows) {
+          nextAnswers[r.id] = r.answer || null;
+          const hasAnswer = r.answer != null;
+          const button = hasAnswer
+            ? '<button class="ans-btn" data-id="' + r.id + '">' +
+              (expanded.has(r.id) ? "скрыть" : "ответ") + "</button>"
+            : "";
+          html += '<tr data-id="' + r.id + '">' +
+            '<td class="t">' + esc(fmtTime(r.ts)) + "</td>" +
+            "<td>" + userLabel(r) + "</td>" +
+            '<td class="t">' + esc(r.chat_type || "") + " " + esc(r.chat_id) + "</td>" +
+            '<td class="txt">' + esc(r.text || "") + "</td>" +
+            "<td>" + button + "</td></tr>";
+          if (hasAnswer && expanded.has(r.id)) {
+            html += answerRowHtml(r.id);
+          }
+        }
+        answers = nextAnswers;
+        rowsEl.innerHTML = html;
+        statusEl.textContent = "Вопросов: " + rows.length +
           " · обновлено " + new Date().toLocaleTimeString("ru-RU");
       } catch (err) {
         statusEl.textContent = "Ошибка загрузки: " + err;
       }
     }
+
+    rowsEl.addEventListener("click", function (ev) {
+      const btn = ev.target.closest(".ans-btn");
+      if (!btn) return;
+      const id = Number(btn.dataset.id);
+      const tr = btn.closest("tr");
+      const next = tr.nextElementSibling;
+      const wasExpanded = expanded.has(id);
+      if (wasExpanded) {
+        expanded.delete(id);
+        if (next && next.classList.contains("answer-row")) next.remove();
+      } else {
+        expanded.add(id);
+        tr.insertAdjacentHTML("afterend", answerRowHtml(id));
+      }
+      btn.textContent = wasExpanded ? "ответ" : "скрыть";
+    });
 
     function scheduleLogs() {
       if (logTimer) { clearInterval(logTimer); logTimer = null; }

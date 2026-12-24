@@ -54,6 +54,7 @@ def log_message_event(
         chat_type=message.chat.type,
         duration_ms=duration_ms,
         status=status,
+        msg_id=message.message_id,
     )
 
 

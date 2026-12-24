@@ -20,6 +20,7 @@ class FakeBot:
 class FakeMessage:
     def __init__(self):
         self.bot = FakeBot()
+        self.message_id = 100
         self.chat = SimpleNamespace(id=1, type="private")
         self.from_user = SimpleNamespace(id=42, username="vasin", full_name="Александр В")
         self.answers = []
@@ -74,23 +75,29 @@ class AskLlmTest(unittest.TestCase):
         asyncio.run(ask_llm(message, llm, config, ANSWER_SYSTEM, text))
         return message
 
-    def _out_events(self):
-        return [row for row in storage.query_logs(self.db) if row["direction"] == "out"]
+    def _seed_question(self):
+        storage.log_event(
+            self.db, direction="in", chat_id=1, text="вопрос", user_id=42, msg_id=100
+        )
 
     def test_logs_ok_with_duration(self):
+        self._seed_question()
         message = self._ask(FakeLLM(answer="привет **мир**"))
-        out = self._out_events()
-        self.assertEqual(len(out), 1)
-        self.assertEqual(out[0]["status"], "ok")
-        self.assertGreaterEqual(out[0]["duration_ms"], 0)
+        rows = storage.query_logs(self.db)
+        self.assertEqual(len(rows), 1)
+        answer = rows[0]["answer"]
+        self.assertEqual(answer["status"], "ok")
+        self.assertGreaterEqual(answer["duration_ms"], 0)
         self.assertEqual(message.answers, ["привет мир"])
 
     def test_logs_error_with_status(self):
+        self._seed_question()
         message = self._ask(FakeLLM(error=LLMError("сервер упал")))
-        out = self._out_events()
-        self.assertEqual(len(out), 1)
-        self.assertEqual(out[0]["status"], "error")
-        self.assertIn("сервер упал", out[0]["text"])
+        rows = storage.query_logs(self.db)
+        self.assertEqual(len(rows), 1)
+        answer = rows[0]["answer"]
+        self.assertEqual(answer["status"], "error")
+        self.assertIn("сервер упал", answer["text"])
         self.assertEqual(message.answers, ["Модель не ответила: сервер упал"])
 
     def test_truncates_long_input(self):

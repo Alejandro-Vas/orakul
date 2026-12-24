@@ -65,6 +65,12 @@ td.txt { max-width:640px; word-wrap:break-word; white-space:pre-wrap; }
 .badge.in { background:#1f6feb33; color:#58a6ff; }
 .badge.out { background:#23863633; color:#3fb950; }
 .badge.error { background:#f8514933; color:#f85149; }
+.ans-btn { padding:4px 10px; border:1px solid #30363d; border-radius:8px;
+       background:#161b22; color:#58a6ff; font-size:12px; font-weight:600; cursor:pointer; }
+.ans-btn:hover { background:#21262d; }
+.answer-row td { background:#0d1117; padding:4px 12px 10px; border-bottom:1px solid #21262d; }
+.answer-text { margin-top:6px; max-width:640px; white-space:pre-wrap;
+       word-wrap:break-word; color:#c9d1d9; }
 tr.out td.txt { color:#c9d1d9; }
 #status { padding:10px 16px; color:#8b949e; font-size:12px; }
 .empty { padding:24px 16px; color:#8b949e; }

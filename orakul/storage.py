@@ -19,15 +19,21 @@ CREATE TABLE IF NOT EXISTS events (
     chat_type TEXT,
     text TEXT,
     duration_ms REAL,
-    status TEXT
+    status TEXT,
+    msg_id INTEGER
 );
+"""
+
+SCHEMA_INDEXES = """
 CREATE INDEX IF NOT EXISTS idx_events_user ON events(user_id);
 CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts);
+CREATE INDEX IF NOT EXISTS idx_events_msg ON events(msg_id);
 """
 
 NEW_COLUMNS = (
     ("duration_ms", "ALTER TABLE events ADD COLUMN duration_ms REAL"),
     ("status", "ALTER TABLE events ADD COLUMN status TEXT"),
+    ("msg_id", "ALTER TABLE events ADD COLUMN msg_id INTEGER"),
 )
 
 
@@ -45,6 +51,7 @@ def init_db(db_path: str) -> None:
     try:
         conn.executescript(SCHEMA)
         _add_missing_columns(conn)
+        conn.executescript(SCHEMA_INDEXES)
         conn.commit()
     finally:
         conn.close()
@@ -70,6 +77,7 @@ def log_event(
     chat_type: str | None = None,
     duration_ms: float | None = None,
     status: str | None = None,
+    msg_id: int | None = None,
 ) -> None:
     truncated = (text or "")[:MAX_TEXT_CHARS]
     conn = connect(db_path)
@@ -77,8 +85,8 @@ def log_event(
         conn.execute(
             "INSERT INTO events "
             "(ts, direction, user_id, username, full_name, chat_id, chat_type, text, "
-            "duration_ms, status) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "duration_ms, status, msg_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 time.time(),
                 direction,
@@ -90,6 +98,7 @@ def log_event(
                 truncated,
                 duration_ms,
                 status,
+                msg_id,
             ),
         )
         conn.commit()
@@ -103,28 +112,61 @@ def query_logs(
     user_filter: str | None = None,
     limit: int = 200,
 ) -> list[dict]:
+    """Лента вопросов: входящие сообщения с привязанным ответом бота (или None)."""
     columns = (
         "id, ts, direction, user_id, username, full_name, "
-        "chat_id, chat_type, text, duration_ms, status"
+        "chat_id, chat_type, text, msg_id"
     )
-    sql = f"SELECT {columns} FROM events"
+    sql = f"SELECT {columns} FROM events WHERE direction = 'in'"
     params: list[object] = []
     has_filter = bool(user_filter)
     if has_filter:
         needle = f"%{user_filter}%"
         sql += (
-            " WHERE username LIKE ? OR full_name LIKE ? "
-            "OR CAST(user_id AS TEXT) LIKE ?"
+            " AND (username LIKE ? OR full_name LIKE ? "
+            "OR CAST(user_id AS TEXT) LIKE ?)"
         )
         params.extend([needle, needle, needle])
     sql += " ORDER BY id DESC LIMIT ?"
     params.append(limit)
     conn = connect(db_path)
     try:
-        rows = conn.execute(sql, params).fetchall()
-        return [dict(row) for row in rows]
+        rows = [dict(row) for row in conn.execute(sql, params).fetchall()]
+        _attach_answers(conn, rows)
+        return rows
     finally:
         conn.close()
+
+
+def _attach_answers(conn: sqlite3.Connection, rows: list[dict]) -> None:
+    """Подвязывает к каждой строке ответ бота по паре (chat_id, msg_id)."""
+    for row in rows:
+        row["answer"] = None
+    pairs = [
+        (row["chat_id"], row["msg_id"]) for row in rows if row["msg_id"] is not None
+    ]
+    if not pairs:
+        return
+    placeholders = ",".join("(?,?)" for _ in pairs)
+    flat = [value for pair in pairs for value in pair]
+    sql = (
+        "SELECT chat_id, msg_id, text, duration_ms, status FROM events "
+        "WHERE direction = 'out' AND (chat_id, msg_id) IN (VALUES "
+        + placeholders
+        + ")"
+    )
+    answers: dict[tuple[int, int], dict] = {}
+    for row in conn.execute(sql, flat).fetchall():
+        answers[(row["chat_id"], row["msg_id"])] = {
+            "text": row["text"],
+            "duration_ms": row["duration_ms"],
+            "status": row["status"],
+        }
+    by_key = {(row["chat_id"], row["msg_id"]): row for row in rows}
+    for key, answer in answers.items():
+        row = by_key.get(key)
+        if row is not None:
+            row["answer"] = answer
 
 
 def get_metrics(db_path: str, *, minutes: int = 1440) -> dict:

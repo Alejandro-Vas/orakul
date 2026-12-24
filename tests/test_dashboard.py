@@ -100,6 +100,35 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(len(logs), 1)
         self.assertEqual(logs[0]["username"], "vasin")
 
+    def test_api_logs_questions_with_answers(self):
+        storage.log_event(
+            self.db,
+            direction="in",
+            chat_id=1,
+            text="вопрос",
+            user_id=42,
+            username="vasin",
+            msg_id=7,
+        )
+        storage.log_event(
+            self.db,
+            direction="out",
+            chat_id=1,
+            text="ответ бота",
+            user_id=42,
+            username="vasin",
+            msg_id=7,
+            duration_ms=120.0,
+            status="ok",
+        )
+        self.client.post("/login", data={"password": PASSWORD})
+        res = self.client.get("/api/logs")
+        logs = res.json()["logs"]
+        self.assertEqual(len(logs), 1)
+        self.assertEqual(logs[0]["direction"], "in")
+        self.assertEqual(logs[0]["answer"]["text"], "ответ бота")
+        self.assertEqual(logs[0]["answer"]["status"], "ok")
+
     def test_logout_clears_session(self):
         self.client.post("/login", data={"password": PASSWORD})
         res = self.client.get("/logout", follow_redirects=False)
