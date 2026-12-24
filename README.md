@@ -175,6 +175,21 @@ sudo systemctl enable --now orakul-llm orakul-dashboard orakul-bot
 файнтюна (train/data-gen/export) — в `logs/training/`. В git не попадают; на VPS
 их нет — там логи пишет journald.
 
+### CI/CD: ручной деплой в один клик
+
+`.github/workflows/deploy.yml` запускается только вручную (workflow_dispatch,
+кнопка Run workflow на вкладке Actions) и только владельцем репо — у джобы
+guard по actor; push-триггера нет.
+
+Секреты репозитория (Settings → Secrets and variables → Actions): `VPS_HOST`,
+`VPS_USER`, `VPS_SSH_KEY` (приватный ключ юзера деплоя; ему нужны sudo и запись
+в `/opt/orakul`).
+
+Деплой: rsync кода в `/opt/orakul` с исключениями — `data/` (bot.db, история),
+`models/`, `.env`, `logs/` не трогаются никогда; затем `inference/deploy.sh`:
+бэкап через `backup.sh`, venv и запинненные зависимости, рестарт бота и
+дашборда, health-чек `/healthz` и `/health` модели. База при деплое не ломается.
+
 ## Как тренировать: роадмап
 
 **Главный принцип: не начинать с обучения.** Сначала замерить, где промпт-only реально слабый.

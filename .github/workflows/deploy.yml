@@ -1,0 +1,51 @@
+name: deploy
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Tests
+        run: python -m unittest discover -s tests -t .
+
+  deploy:
+    if: github.actor == 'Alejandro-Vas'
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.VPS_SSH_KEY }}
+      - name: Sync code
+        env:
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+        run: |
+          rsync -az --delete \
+            -e "ssh -o StrictHostKeyChecking=accept-new" \
+            --exclude '.git/' \
+            --exclude '.venv/' \
+            --exclude '.llama.cpp/' \
+            --exclude 'data/' \
+            --exclude 'models/' \
+            --exclude '.env' \
+            --exclude 'logs/' \
+            --exclude 'out_lora/' \
+            --exclude '__pycache__/' \
+            ./ "$VPS_USER@$VPS_HOST:/opt/orakul/"
+      - name: Deploy on VPS
+        env:
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+        run: |
+          ssh -o StrictHostKeyChecking=accept-new "$VPS_USER@$VPS_HOST" \
+            'cd /opt/orakul && ./inference/deploy.sh'
