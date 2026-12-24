@@ -359,7 +359,7 @@ def generate_golden(teacher, count):
 
 
 def generate_answers(teacher, rng, target, existing):
-    questions = build_question_pool(teacher, target + 100)
+    questions = build_question_pool(teacher, int(target * 2))
     used = {row["question"] for row in existing}
     fresh = [question for question in questions if question not in used]
     rng.shuffle(fresh)

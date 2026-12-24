@@ -32,8 +32,9 @@ Telegram ⇄ bot (aiogram 3, polling) ──HTTP──> llama.cpp server (OpenAI
 | Файл | Назначение |
 | --- | --- |
 | `cli.py` | локальный чат без Telegram: вопросы, `/sum`, `/temp` |
-| `data/generate_dataset.py` | генерация датасета через учителя (vLLM API) |
+| `data/generate_dataset.py` | генерация датасета через учителя (vLLM API, :130) |
 | `finetune.py` | LoRA-файнтюн Qwen2.5, локально (MPS/CPU) |
+| `export_gguf.py` | merge LoRA → GGUF (f16) → квант Q4_K_M для llama-server |
 | `bot/main.py` | точка входа: polling, регистрация команд |
 | `bot/config.py` | конфиг из `.env` |
 | `bot/llm.py` | async-клиент OpenAI-совместимого API |
@@ -94,10 +95,11 @@ sudo systemctl enable --now orakul-llm orakul-bot
 - Записать результаты — это точка отсчёта.
 
 ### Фаза 1 — данные
-- Скрипт `data/generate_dataset.py`, учитель — vLLM API (Qwen4-35B).
+- Скрипт `data/generate_dataset.py`, учитель — vLLM API `:130` (qwen3.8-27b,
+  reasoning-модель; генерация с `enable_thinking=False` — быстрее и без пустых ответов).
 - Два типа примеров: вопрос→ответ (юмор + факты) и чат→саммари
   (синтетические диалоги; автофильтры: русский язык, длина, все времена источника в саммари).
-- Golden-набор (`--mode golden`) — ручная вычитка, затем полный (`--mode full --count 400`).
+- Golden-набор (`--mode golden`) — ручная вычитка, затем полный (`--mode full --count 600`).
 - Реальные групповые чаты можно добавить источником позже (экспорт → анонимизация).
 - Holdout 10–15% отложить, не обучаться на нём.
 - Формат (sharegpt-JSONL, готов для Llama-Factory / axolotl / unsloth):
@@ -125,8 +127,9 @@ sudo systemctl enable --now orakul-llm orakul-bot
 - Решение: обучение осталось или откатились на промпт.
 
 ### Фаза 4 — деплой обученной модели
-- Merge LoRA в базу → `convert_hf_to_gguf.py` (llama.cpp) → квант Q4_K_M → на VPS →
-  restart `orakul-llm`. Код бота не меняется.
+- `export_gguf.py`: merge LoRA в базу → GGUF (f16) → квант Q4_K_M → на VPS →
+  restart `orakul-llm`. Код бота не меняется. Конвертер берётся из клона llama.cpp
+  (`.llama.cpp/`, в .gitignore).
 
 ## Решения и допущения
 
@@ -136,5 +139,5 @@ sudo systemctl enable --now orakul-llm orakul-bot
 - Персона — с юмором; стиль крутится промптом (`bot/prompts.py`) без обучения.
   В модель стиль «зашивается» файнтюном на данных, написанных в этом стиле.
 - Модель на VPS своя (эксперимент), внешний API используется только как учитель для данных.
-- Учитель генерации данных: vLLM API (Qwen4-35B); файнтюн локально (M2 Pro, 16 ГБ),
+- Учитель генерации данных: vLLM API `:130` (qwen3.8-27b); файнтюн локально (M2 Pro, 16 ГБ),
   дефолт 0.5B. Внешнее железо не используется — только completions.

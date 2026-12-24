@@ -16,6 +16,9 @@ models/
 .llama.cpp/
 nohup.out
 
+# Артефакты файнтюна (адаптеры, merged-модель)
+out_lora/
+
 # Логи
 *.log
 
