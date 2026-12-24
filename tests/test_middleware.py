@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 from aiogram.types import Chat, Message, User
 
-from bot.handlers import ANSWER_PROMISES, THINKING_NOTICES
+from bot.handlers import THINKING_NOTICES
 from bot.middleware import UserQueueMiddleware
 
 
@@ -226,9 +226,7 @@ class ThinkingNoticeTest(unittest.IsolatedAsyncioTestCase):
 
         await middleware(handler, make_message(1, "привет"), data)
         self.assertEqual(len(bot.sent), 1)
-        promise_line, joke_line = bot.sent[0].text.split("\n", 1)
-        self.assertIn(promise_line, ANSWER_PROMISES)
-        self.assertIn(joke_line, THINKING_NOTICES)
+        self.assertIn(bot.sent[0].text, THINKING_NOTICES)
         self.assertEqual(bot.sent[0].kwargs.get("reply_to_message_id"), 1)
         self.assertIn("thinking_notice", data)
 
