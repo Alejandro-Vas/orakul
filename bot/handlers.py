@@ -1,13 +1,15 @@
 """Хендлеры: команды и ответы на сообщения."""
+import asyncio
 import random
 import time
 
 from aiogram import Bot, F, Router
 from aiogram.enums import ChatAction
-from aiogram.exceptions import TelegramAPIError
+from aiogram.exceptions import TelegramAPIError, TelegramRetryAfter
 from aiogram.filters import Command, CommandStart
 from aiogram.types import Message
 
+from bot.cache import ResponseCache
 from bot.formatting import clean_answer, split_for_telegram
 from bot.gating import is_bot_mentioned, is_reply_to_bot
 from bot.history import add_to_history, history_text
@@ -20,6 +22,9 @@ router = Router()
 
 SUM_DEFAULT = 100
 SUM_MAX = 1000
+CACHE_TTL_SECONDS = 30.0
+
+RESPONSE_CACHE = ResponseCache(CACHE_TTL_SECONDS)
 
 HELP_TEXT = (
     "🔮 Привет! Я Оракул.\n\n"
@@ -147,9 +152,21 @@ def parse_sum_command(message: Message) -> tuple[str | None, int | None]:
     return (args or None), None
 
 
+async def _answer_chunk(message: Message, chunk: str, attempts: int = 3) -> None:
+    """При 429 ждём retry_after и повторяем — flood-control Telegram уважаем, а не нарушаем."""
+    for attempt in range(attempts):
+        try:
+            await message.answer(chunk)
+            return
+        except TelegramRetryAfter as exc:
+            if attempt == attempts - 1:
+                raise
+            await asyncio.sleep(min(exc.retry_after, 10))
+
+
 async def send_long(message: Message, text: str) -> None:
     for chunk in split_for_telegram(text):
-        await message.answer(chunk)
+        await _answer_chunk(message, chunk)
 
 
 def _elapsed_ms(since: float | None) -> float | None:
@@ -198,6 +215,23 @@ async def ask_llm(
 
     duration_ms — чистое время inference; total_ms — от поступления запроса
     (постановки в очередь) до готовности ответа."""
+    author = message.from_user
+    cache_text = user_text
+    if author is not None:
+        cached = RESPONSE_CACHE.get(author.id, system_prompt, cache_text)
+        if cached is not None:
+            log_message_event(
+                message,
+                config,
+                "out",
+                cached,
+                duration_ms=0.0,
+                status="ok",
+                total_ms=_elapsed_ms(queued_at),
+            )
+            await send_long(message, cached)
+            return
+
     await message.bot.send_chat_action(chat_id=message.chat.id, action=ChatAction.TYPING)
 
     max_chars = config.max_input_chars
@@ -223,11 +257,13 @@ async def ask_llm(
             status="error",
             total_ms=_elapsed_ms(queued_at),
         )
-        await message.answer(f"⚡ Модель не ответила: {exc}")
+        await _answer_chunk(message, f"⚡ Модель не ответила: {exc}")
         return
 
     duration_ms = (time.monotonic() - started) * 1000
     cleaned = clean_answer(answer)
+    if author is not None and cleaned:
+        RESPONSE_CACHE.set(author.id, system_prompt, cache_text, cleaned)
     log_message_event(
         message,
         config,

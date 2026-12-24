@@ -6,7 +6,9 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from bot.handlers import ask_llm
+from aiogram.exceptions import TelegramRetryAfter
+
+from bot.handlers import RESPONSE_CACHE, _answer_chunk, ask_llm
 from orakul import storage
 from orakul.config import Config
 from orakul.llm import LLMError
@@ -38,10 +40,12 @@ class FakeLLM:
         self._answer = answer
         self._error = error
         self.last_user_content = None
+        self.calls = 0
 
     async def chat(self, messages, **kwargs):
         if self._error is not None:
             raise self._error
+        self.calls += 1
         self.last_user_content = messages[-1]["content"]
         return self._answer
 
@@ -66,6 +70,7 @@ def make_config(db_path: str) -> Config:
 
 class AskLlmTest(unittest.TestCase):
     def setUp(self):
+        RESPONSE_CACHE.clear()
         self.tmp = tempfile.TemporaryDirectory()
         self.db = str(Path(self.tmp.name) / "ask.db")
         storage.init_db(self.db)
@@ -118,6 +123,39 @@ class AskLlmTest(unittest.TestCase):
         llm = FakeLLM(answer="ок")
         self._ask(llm, text="очень-очень-очень-длинный входной текст")
         self.assertIn("обрезан", llm.last_user_content)
+
+    def test_same_request_served_from_cache(self):
+        llm = FakeLLM(answer="шар отвечает одинаково")
+        first = self._ask(llm, text="что сулит завтра?")
+        second = self._ask(llm, text="что сулит завтра?")
+        self.assertEqual(llm.calls, 1)
+        self.assertEqual(second.answers, first.answers)
+
+    def test_case_insensitive_request_hits_cache(self):
+        llm = FakeLLM(answer="то же")
+        self._ask(llm, text="Привет?")
+        self._ask(llm, text="привет?")
+        self.assertEqual(llm.calls, 1)
+
+    def test_answer_retries_on_retry_after(self):
+        async def run():
+            message = FakeMessage()
+            calls = 0
+            original = message.answer
+
+            async def flaky(text):
+                nonlocal calls
+                calls += 1
+                if calls == 1:
+                    raise TelegramRetryAfter(SimpleNamespace(), "flood", 0)
+                await original(text)
+
+            message.answer = flaky
+            await _answer_chunk(message, "текст")
+            self.assertEqual(calls, 2)
+            self.assertEqual(message.answers, ["текст"])
+
+        asyncio.run(run())
 
 
 if __name__ == "__main__":

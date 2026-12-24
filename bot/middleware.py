@@ -9,11 +9,18 @@ from aiogram import BaseMiddleware
 from aiogram.types import Message, TelegramObject
 
 from bot.gating import is_bot_mentioned, is_reply_to_bot
-from bot.handlers import delete_thinking_notice, send_thinking_notice
+from bot.handlers import (
+    RESPONSE_CACHE,
+    delete_thinking_notice,
+    parse_sum_command,
+    send_thinking_notice,
+)
+from orakul.prompts import ANSWER_SYSTEM, SUMMARY_SYSTEM
 
 logger = logging.getLogger(__name__)
 
 MAX_QUEUE_PER_USER = 20
+CACHE_HIT_INTERVAL_SECONDS = 1.0
 
 
 class _TokenBucket:
@@ -57,15 +64,18 @@ class UserQueueMiddleware(BaseMiddleware):
         rate_limit_seconds: float,
         rate_limit_burst: int,
         max_queue_per_user: int = MAX_QUEUE_PER_USER,
+        cache_hit_interval: float = CACHE_HIT_INTERVAL_SECONDS,
     ):
         super().__init__()
         self._semaphore = asyncio.Semaphore(max_concurrent)
         self._rate_limit_seconds = rate_limit_seconds
         self._rate_limit_burst = rate_limit_burst
         self._max_queue = max_queue_per_user
+        self._cache_hit_interval = cache_hit_interval
         self._queues: dict[int, asyncio.Queue] = {}
         self._workers: dict[int, asyncio.Task] = {}
         self._buckets: dict[int, _TokenBucket] = {}
+        self._hit_buckets: dict[int, _TokenBucket] = {}
 
     async def __call__(
         self,
@@ -82,7 +92,8 @@ class UserQueueMiddleware(BaseMiddleware):
             return await handler(event, data)
 
         bot = data.get("bot")
-        if bot is not None and self._should_send_notice(event, data):
+        is_cache_hit = self._is_cache_hit(event)
+        if bot is not None and self._should_send_notice(event, data) and not is_cache_hit:
             data["thinking_notice"] = await send_thinking_notice(event, bot)
 
         queue = self._queues.setdefault(author.id, asyncio.Queue())
@@ -130,6 +141,27 @@ class UserQueueMiddleware(BaseMiddleware):
             return
         self._workers[user_id] = asyncio.create_task(self._consume(user_id, queue))
 
+    def _is_cache_hit(self, event: Message) -> bool:
+        """Кеш-хит не ждёт токен-бакет: ответ отдаётся без модели, спамить нечем."""
+        author = event.from_user
+        if author is None:
+            return False
+        text = event.text or ""
+        stripped = text.strip()
+        if stripped.startswith("/"):
+            command = stripped[1:].split("@", 1)[0].split(" ", 1)[0].lower()
+            if command != "sum":
+                return False
+            source, _count = parse_sum_command(event)
+            if source is None:
+                return False
+            prompt = SUMMARY_SYSTEM
+            key_text = source
+        else:
+            prompt = ANSWER_SYSTEM
+            key_text = text
+        return RESPONSE_CACHE.get(author.id, prompt, key_text) is not None
+
     async def _acquire_token(self, user_id: int) -> None:
         is_limited = self._rate_limit_seconds > 0
         if not is_limited:
@@ -140,12 +172,23 @@ class UserQueueMiddleware(BaseMiddleware):
             self._buckets[user_id] = bucket
         await bucket.acquire()
 
+    async def _acquire_chat_floor(self, event: Message) -> None:
+        """Кеш-хиты не летят потоком: на чат не чаще одного в cache_hit_interval."""
+        bucket = self._hit_buckets.get(event.chat.id)
+        if bucket is None:
+            bucket = _TokenBucket(1, self._cache_hit_interval)
+            self._hit_buckets[event.chat.id] = bucket
+        await bucket.acquire()
+
     async def _consume(self, user_id: int, queue: asyncio.Queue) -> None:
         while True:
             handler, event, data, queued_at = await queue.get()
             try:
                 data["queued_at"] = queued_at
-                await self._acquire_token(user_id)
+                if self._is_cache_hit(event):
+                    await self._acquire_chat_floor(event)
+                else:
+                    await self._acquire_token(user_id)
                 async with self._semaphore:
                     await handler(event, data)
             except Exception:

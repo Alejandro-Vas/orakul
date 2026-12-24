@@ -7,8 +7,9 @@ from types import SimpleNamespace
 
 from aiogram.types import Chat, Message, User
 
-from bot.handlers import THINKING_NOTICES
+from bot.handlers import RESPONSE_CACHE, THINKING_NOTICES
 from bot.middleware import UserQueueMiddleware
+from orakul.prompts import ANSWER_SYSTEM
 
 
 def make_message(
@@ -117,6 +118,40 @@ class UserQueueMiddlewareTest(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(elapsed, 0.19)
         self.assertLess(elapsed, 1.0)
 
+    async def test_cache_hit_skips_token_wait(self):
+        RESPONSE_CACHE.clear()
+        RESPONSE_CACHE.set(1, ANSWER_SYSTEM, "повтор", "кеш-ответ")
+        middleware = UserQueueMiddleware(
+            max_concurrent=4,
+            rate_limit_seconds=0.3,
+            rate_limit_burst=1,
+            cache_hit_interval=0.05,
+        )
+        started = asyncio.get_running_loop().time()
+        for _ in range(3):
+            await middleware(self.handler, make_message(1, "повтор"), {})
+        done = await self._wait_until(lambda: len(self.handled) == 3)
+        elapsed = asyncio.get_running_loop().time() - started
+        self.assertTrue(done)
+        self.assertLess(elapsed, 0.3)
+
+    async def test_cache_hits_are_floored_per_chat(self):
+        RESPONSE_CACHE.clear()
+        RESPONSE_CACHE.set(1, ANSWER_SYSTEM, "повтор", "кеш-ответ")
+        middleware = UserQueueMiddleware(
+            max_concurrent=4,
+            rate_limit_seconds=0,
+            rate_limit_burst=3,
+            cache_hit_interval=0.05,
+        )
+        started = asyncio.get_running_loop().time()
+        for _ in range(3):
+            await middleware(self.handler, make_message(1, "повтор"), {})
+        done = await self._wait_until(lambda: len(self.handled) == 3)
+        elapsed = asyncio.get_running_loop().time() - started
+        self.assertTrue(done)
+        self.assertGreaterEqual(elapsed, 0.05)
+
     async def test_full_queue_drops_oldest(self):
         gate = asyncio.Event()
         processed: list[str] = []
@@ -215,6 +250,18 @@ class ThinkingNoticeTest(unittest.IsolatedAsyncioTestCase):
         }
         defaults.update(options)
         return UserQueueMiddleware(**defaults)
+
+    async def test_cache_hit_gets_no_notice(self):
+        bot = NoticeBot()
+        middleware = self._middleware()
+        RESPONSE_CACHE.clear()
+        RESPONSE_CACHE.set(1, ANSWER_SYSTEM, "повтор", "кеш-ответ")
+
+        async def handler(event, data):
+            pass
+
+        await middleware(handler, make_message(1, "повтор"), {"bot": bot})
+        self.assertEqual(bot.sent, [])
 
     async def test_private_message_gets_notice_on_enqueue(self):
         bot = NoticeBot()
