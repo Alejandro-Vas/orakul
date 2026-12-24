@@ -1,8 +1,10 @@
 """Хендлеры: команды и ответы на сообщения."""
+import random
 import time
 
 from aiogram import F, Router
 from aiogram.enums import ChatAction
+from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command, CommandStart
 from aiogram.types import Message
 
@@ -27,6 +29,14 @@ HELP_TEXT = (
     "— /sum <текст> — суммаризация текста;\n"
     "— в личке просто напиши вопрос — отвечу по делу.\n\n"
     "В группе коплю историю; отвечаю, если меня упомянули или ответили на моё сообщение."
+)
+
+THINKING_NOTICES = (
+    "🔮 Оракул размышляет над сутью вопроса…",
+    "Оракул внемлет всей сутью твоих слов…",
+    "Оракул сверяется со звёздами и логами…",
+    "Оракул взвешивает ответ, как чашу судьбы…",
+    "Оракул вглядывается в истину сквозь пелену данных…",
 )
 
 
@@ -87,6 +97,26 @@ def _elapsed_ms(since: float | None) -> float | None:
     return (time.time() - since) * 1000
 
 
+async def send_thinking_notice(message: Message) -> Message | None:
+    """Шлёт заглушку «Оракул размышляет», чтобы юзер не ждал в тишине."""
+    try:
+        return await message.bot.send_message(
+            chat_id=message.chat.id, text=random.choice(THINKING_NOTICES)
+        )
+    except TelegramAPIError:
+        return None
+
+
+async def delete_thinking_notice(notice: Message | None) -> None:
+    """Удаляет заглушку: ответ уже отправлен, юзеру она больше не нужна."""
+    if notice is None:
+        return
+    try:
+        await notice.delete()
+    except TelegramAPIError:
+        pass
+
+
 async def ask_llm(
     message: Message,
     llm: LLMClient,
@@ -95,11 +125,13 @@ async def ask_llm(
     user_text: str,
     queued_at: float | None = None,
 ) -> None:
-    """Показывает «печатает», дёргает модель, логирует ответ с длительностью, отвечает.
+    """Показывает «печатает», шлёт заглушку «Оракул размышляет», дёргает модель,
+    логирует ответ с длительностью, отвечает и удаляет заглушку.
 
     duration_ms — чистое время inference; total_ms — от поступления запроса
     (постановки в очередь) до готовности ответа."""
     await message.bot.send_chat_action(chat_id=message.chat.id, action=ChatAction.TYPING)
+    notice = await send_thinking_notice(message)
 
     max_chars = config.max_input_chars
     if len(user_text) > max_chars:
@@ -125,6 +157,7 @@ async def ask_llm(
             total_ms=_elapsed_ms(queued_at),
         )
         await message.answer(f"Модель не ответила: {exc}")
+        await delete_thinking_notice(notice)
         return
 
     duration_ms = (time.monotonic() - started) * 1000
@@ -139,6 +172,7 @@ async def ask_llm(
         total_ms=_elapsed_ms(queued_at),
     )
     await send_long(message, cleaned or "Модель вернула пустой ответ.")
+    await delete_thinking_notice(notice)
 
 
 @router.message(CommandStart())
