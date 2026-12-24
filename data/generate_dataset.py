@@ -138,6 +138,14 @@ QUESTION_GEN_PROMPT = (
 
 DIALOGUE_SYSTEM = "Ты — сценарист реалистичных диалогов. Отвечай только на русском языке."
 QUESTION_SYSTEM = "Ты — генератор вопросов. Отвечай только на русском языке."
+TOPIC_SYSTEM = "Ты — генератор тем для диалогов. Отвечай только на русском языке."
+
+TOPIC_GEN_PROMPT = (
+    "Придумай {n} разных коротких бытовых или рабочих тем-номинальных формулировок "
+    "для диалога двух коллег на русском языке, в духе: «перенос созвона», "
+    "«сорванный дедлайн», «заказ пиццы в офис», «покупка кофемашины». "
+    "Без нумерации, по одной на строку. Только темы, ничего больше."
+)
 
 CYRILLIC_PATTERN = re.compile("[а-яёА-ЯЁ]")
 LATIN_LETTER_PATTERN = re.compile("[a-zA-Z]")
@@ -311,6 +319,24 @@ def build_question_pool(teacher, required):
     return questions
 
 
+def build_topic_pool(teacher, required):
+    topics = list(DIALOGUE_TOPICS)
+    max_rounds = 30
+    for _ in range(max_rounds):
+        is_enough = len(topics) >= required
+        if is_enough:
+            break
+        batch, _ = teacher.chat(
+            TOPIC_SYSTEM, TOPIC_GEN_PROMPT.format(n=30), temperature=1.0
+        )
+        for line in batch.splitlines():
+            topic = NUMBERING_PATTERN.sub("", line.strip()).strip()
+            is_new = topic and topic not in topics
+            if is_new:
+                topics.append(topic)
+    return topics
+
+
 def generate_golden(teacher, count):
     questions = all_questions()
     if count > len(questions):
@@ -416,9 +442,11 @@ def make_summary_task(teacher, topic):
 
 
 def generate_summaries(teacher, rng, target, existing):
-    topics = DIALOGUE_TOPICS * 4
-    rng.shuffle(topics)
-    selected = topics[: int(target * 1.8)]
+    topics = build_topic_pool(teacher, int(target * 3.5))
+    used = {row["topic"] for row in existing}
+    fresh = [topic for topic in topics if topic not in used]
+    rng.shuffle(fresh)
+    selected = fresh[: int(target * 2.2)]
 
     accepted = []
     done = 0
