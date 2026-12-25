@@ -22,6 +22,19 @@ class CleanAnswerTest(unittest.TestCase):
         self.assertEqual(clean_answer("Вывод: факт"), "факт")
         self.assertEqual(clean_answer("Тезисы: пункты"), "пункты")
 
+    def test_strips_meta_labels(self):
+        self.assertEqual(clean_answer("Суть: ответ.\nКорень: глубже."), "ответ.\nглубже.")
+        self.assertEqual(clean_answer("Вердикт: готово"), "готово")
+
+    def test_strips_label_with_prefix_and_suffix(self):
+        self.assertEqual(clean_answer("Точная суть вопроса: ясно"), "ясно")
+        self.assertEqual(clean_answer("Шутка за чашкой кофе: смешно"), "смешно")
+        self.assertEqual(clean_answer("Ситуация в айти: сложная"), "сложная")
+
+    def test_strips_meta_phrases(self):
+        self.assertEqual(clean_answer("Вот тебе ответ на твой вопрос: четыре"), "четыре")
+        self.assertEqual(clean_answer("Если ты спросил: да"), "да")
+
     def test_keeps_inline_label_content(self):
         self.assertEqual(
             clean_answer("Голова как трамплин: режим"), "Голова как трамплин: режим"

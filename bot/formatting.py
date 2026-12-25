@@ -9,6 +9,18 @@ SECTION_LABEL_RE = re.compile(
     r"^(вывод|итог|тезисы|заключение|резюме|подытог)\s*:?\s*",
     re.IGNORECASE,
 )
+META_LABEL_RE = re.compile(
+    r"^(?:(?:точная|точное|абсурдная|абсурдный|короткая|коротко|итоговая|итоговый|ваша|мой|твой)\s+)?"
+    r"(?:суть|корень|вердикт|контекст|шутка|абсурд\w*|совет\w*|ответ\w*|вопрос\w*|"
+    r"проверк\w*|ситуаци\w*|короче|итог\w*|вывод\w*|тезис\w*|заключени\w*|резюме|подытог\w*|"
+    r"план\s+действий|последнее\s+слово|личная\s+жизнь|история|физика|климат|питание)"
+    r"(?:\s+\S+){0,3}\s*:\s*",
+    re.IGNORECASE,
+)
+META_PHRASE_RE = re.compile(
+    r"^(?:вот тебе ответ на твой вопрос|вот что происходит|если ты спросил(?:ишь)?)\s*:\s*",
+    re.IGNORECASE,
+)
 
 
 def clean_answer(text: str) -> str:
@@ -22,6 +34,8 @@ def clean_answer(text: str) -> str:
         line = BULLET_RE.sub("", line)
         line = NUMBERED_RE.sub("", line)
         line = SECTION_LABEL_RE.sub("", line)
+        line = META_PHRASE_RE.sub("", line)
+        line = META_LABEL_RE.sub("", line)
         lines.append(line)
     text = "\n".join(lines)
     text = re.sub(r"\n{3,}", "\n\n", text)
