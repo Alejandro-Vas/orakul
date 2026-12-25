@@ -33,14 +33,17 @@ def load_history() -> None:
 
 
 def add_to_history(message: Message) -> None:
-    """Сохраняет текстовое сообщение в историю чата (в пределах HISTORY_LIMIT)."""
+    """Сохраняет текстовое сообщение в историю чата; подряд идущие дубли одного автора пропускаются."""
     text = message.text
     has_text = text is not None and text != ""
     has_author = message.from_user is not None
     if not (has_text and has_author):
         return
     lines = CHAT_HISTORY.setdefault(message.chat.id, deque(maxlen=HISTORY_LIMIT))
-    lines.append(f"{message.from_user.full_name}: {text}")
+    line = f"{message.from_user.full_name}: {text}"
+    if lines and lines[-1] == line:
+        return
+    lines.append(line)
     save_history()
 
 

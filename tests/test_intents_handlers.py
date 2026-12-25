@@ -186,7 +186,8 @@ class PlainTextIntentsTest(unittest.TestCase):
         self.assertIn("Василий: пиво?", content)
         self.assertIn("Александр В: да", content)
         self.assertIn("@orakul_bot а ты сам?", content)
-        self.assertIn("Ответь на текущее сообщение", content)
+        self.assertIn("Ответь на последнее сообщение", content)
+        self.assertNotIn("фон", content.lower())
         self.assertNotIn("очень старое сообщение", content)
 
     def test_private_answer_has_no_context(self):

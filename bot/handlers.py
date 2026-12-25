@@ -532,12 +532,7 @@ async def on_plain_text(
     if not is_private:
         context = history_text(message.chat.id, CONTEXT_MESSAGES)
         if context:
-            user_text = (
-                "Небольшой фон — последние сообщения в чате "
-                "(последняя строка — текущее сообщение):\n"
-                f"{context}\n\n"
-                "Ответь на текущее сообщение, учитывая фон выше."
-            )
+            user_text = f"Сообщения в чате:\n{context}\n\nОтветь на последнее сообщение."
     await ask_llm(
         message, llm, config, system_prompt, user_text, queued_at=queued_at, temperature=temperature
     )
