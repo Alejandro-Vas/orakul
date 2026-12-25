@@ -14,6 +14,7 @@ from bot.formatting import clean_answer, split_for_telegram
 from bot.gating import is_bot_mentioned, is_reply_to_bot
 from bot.history import add_to_history, history_count, history_text
 from bot.intents import detect_intents
+from bot.stickers import add_sticker, random_sticker
 from bot.wisdom import (
     WISDOM_LEVELS,
     apply_wisdom,
@@ -540,3 +541,13 @@ async def on_plain_text(
     await ask_llm(
         message, llm, config, system_prompt, user_text, queued_at=queued_at, temperature=temperature
     )
+
+
+@router.message(F.sticker)
+async def on_sticker(message: Message) -> None:
+    """Стикер: запоминаем его file_id в пул и отвечаем случайным из пула."""
+    add_sticker(message)
+    sticker_id = random_sticker()
+    if sticker_id is None:
+        return
+    await message.answer_sticker(sticker_id)

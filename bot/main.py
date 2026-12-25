@@ -7,6 +7,7 @@ from aiogram.types import BotCommand
 from bot.handlers import router
 from bot.history import load_history
 from bot.middleware import UserQueueMiddleware
+from bot.stickers import load_pool
 from bot.wisdom import load_wisdom
 from orakul import storage
 from orakul.config import Config
@@ -23,6 +24,7 @@ async def main() -> None:
 
     load_history()
     load_wisdom()
+    load_pool()
     storage.init_db(config.db_path)
     bot = Bot(token=config.bot_token)
     me = await bot.get_me()
