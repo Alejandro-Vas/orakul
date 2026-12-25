@@ -32,6 +32,7 @@ router = Router()
 SUM_DEFAULT = 100
 SUM_MAX = 1000
 CACHE_TTL_SECONDS = 30.0
+CONTEXT_MESSAGES = 30
 
 RESPONSE_CACHE = ResponseCache(CACHE_TTL_SECONDS)
 
@@ -504,7 +505,7 @@ async def on_plain_text(
     me_username: str,
     queued_at: float | None = None,
 ) -> None:
-    """Свободный текст: пишем в БД; в историю — если не распознано действие. Отвечаем в личке, в группе — по упоминанию или на ответ."""
+    """Свободный текст: пишем в БД; в историю — если не распознано действие. Отвечаем в личке, в группе — по упоминанию или на ответ. В группе модели даётся история чата (CONTEXT_MESSAGES) как контекст."""
     text = message.text or ""
     wants_summary, wants_wisdom = detect_intents(text)
     has_intents = wants_summary or wants_wisdom
@@ -526,6 +527,16 @@ async def on_plain_text(
     author = message.from_user
     author_id = author.id if author is not None else None
     system_prompt, temperature = apply_wisdom(author_id, ANSWER_SYSTEM)
+    user_text = text
+    if not is_private:
+        context = history_text(message.chat.id, CONTEXT_MESSAGES)
+        if context:
+            user_text = (
+                f"Переписка в чате (последние {CONTEXT_MESSAGES} сообщений, "
+                "последнее — текущее):\n"
+                f"{context}\n\n"
+                "Ответь на последнее сообщение с учётом всей переписки."
+            )
     await ask_llm(
-        message, llm, config, system_prompt, text, queued_at=queued_at, temperature=temperature
+        message, llm, config, system_prompt, user_text, queued_at=queued_at, temperature=temperature
     )
