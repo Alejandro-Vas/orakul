@@ -3,6 +3,8 @@ import json
 import random
 from pathlib import Path
 
+from aiogram import Bot
+from aiogram.exceptions import TelegramAPIError
 from aiogram.types import Message
 
 POOL_LIMIT = 30
@@ -49,3 +51,27 @@ def random_sticker() -> str | None:
     if not STICKER_POOL:
         return None
     return random.choice(STICKER_POOL)
+
+
+PACK_CACHE: dict[str, list[str]] = {}
+PACK_FAILED: set[str] = set()
+
+
+async def pack_sticker_ids(bot: Bot, pack_name: str) -> list[str] | None:
+    """Все file_id стикер-пака из Telegram; кеш на пак, None если пак недоступен."""
+    cached = PACK_CACHE.get(pack_name)
+    if cached is not None:
+        return cached
+    if pack_name in PACK_FAILED:
+        return None
+    try:
+        sticker_set = await bot.get_sticker_set(pack_name)
+    except TelegramAPIError:
+        PACK_FAILED.add(pack_name)
+        return None
+    file_ids = [s.file_id for s in sticker_set.stickers if s.file_id]
+    if not file_ids:
+        PACK_FAILED.add(pack_name)
+        return None
+    PACK_CACHE[pack_name] = file_ids
+    return file_ids

@@ -14,7 +14,7 @@ from bot.formatting import clean_answer, split_for_telegram
 from bot.gating import is_bot_mentioned, is_reply_to_bot
 from bot.history import add_to_history, history_count, history_text
 from bot.intents import detect_intents
-from bot.stickers import add_sticker, random_sticker
+from bot.stickers import add_sticker, pack_sticker_ids, random_sticker
 from bot.wisdom import (
     WISDOM_LEVELS,
     apply_wisdom,
@@ -544,10 +544,18 @@ async def on_plain_text(
 
 
 @router.message(F.sticker)
-async def on_sticker(message: Message) -> None:
-    """Стикер: запоминаем его file_id в пул и отвечаем случайным из пула."""
+async def on_sticker(message: Message, bot: Bot) -> None:
+    """Стикер: запоминаем file_id в пул; отвечаем случайным из этого же пака,
+    если пак недоступен — случайным из накопленного пула."""
     add_sticker(message)
+    sticker = message.sticker
+    pack = sticker.set if sticker is not None else None
+    pack_name = pack.name if pack is not None else None
+    if pack_name:
+        pack_ids = await pack_sticker_ids(bot, pack_name)
+        if pack_ids:
+            await message.answer_sticker(random.choice(pack_ids))
+            return
     sticker_id = random_sticker()
-    if sticker_id is None:
-        return
-    await message.answer_sticker(sticker_id)
+    if sticker_id is not None:
+        await message.answer_sticker(sticker_id)
