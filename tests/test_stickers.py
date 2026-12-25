@@ -15,8 +15,7 @@ PACK_ERROR = TelegramAPIError(GetStickerSet(name="funpack"), "fake error")
 
 
 def make_sticker(file_id: str, pack_name: str | None):
-    sticker_set = None if pack_name is None else SimpleNamespace(name=pack_name)
-    return SimpleNamespace(file_id=file_id, set=sticker_set)
+    return SimpleNamespace(file_id=file_id, set_name=pack_name)
 
 
 def make_pack_stickers(*file_ids: str):

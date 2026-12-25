@@ -549,8 +549,7 @@ async def on_sticker(message: Message, bot: Bot) -> None:
     если пак недоступен — случайным из накопленного пула."""
     add_sticker(message)
     sticker = message.sticker
-    pack = sticker.set if sticker is not None else None
-    pack_name = pack.name if pack is not None else None
+    pack_name = sticker.set_name if sticker is not None else None
     if pack_name:
         pack_ids = await pack_sticker_ids(bot, pack_name)
         if pack_ids:
