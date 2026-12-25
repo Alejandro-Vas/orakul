@@ -168,9 +168,15 @@ class PlainTextIntentsTest(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["text"], "стань мудрее")
 
-    def test_group_answer_gets_chat_context(self):
+    def test_group_answer_gets_light_context(self):
         history.CHAT_HISTORY[1] = deque(
-            ["Василий: пиво?", "Александр В: да, пробовал"],
+            [
+                "очень старое сообщение",
+                "старое 2",
+                "Василий: пиво?",
+                "Александр В: да",
+                "ещё старое",
+            ],
             maxlen=history.HISTORY_LIMIT,
         )
         message = IntentMessage("@orakul_bot а ты сам?", chat_type="supergroup")
@@ -178,9 +184,10 @@ class PlainTextIntentsTest(unittest.TestCase):
         asyncio.run(on_plain_text(message, llm, self.config, me_id=7, me_username="orakul_bot"))
         content = llm.last_user_content
         self.assertIn("Василий: пиво?", content)
-        self.assertIn("Александр В: да, пробовал", content)
+        self.assertIn("Александр В: да", content)
         self.assertIn("@orakul_bot а ты сам?", content)
-        self.assertIn("с учётом всей переписки", content)
+        self.assertIn("Ответь на текущее сообщение", content)
+        self.assertNotIn("очень старое сообщение", content)
 
     def test_private_answer_has_no_context(self):
         history.CHAT_HISTORY[1] = deque(["старое сообщение"], maxlen=history.HISTORY_LIMIT)

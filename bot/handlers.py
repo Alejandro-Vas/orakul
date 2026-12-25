@@ -32,7 +32,7 @@ router = Router()
 SUM_DEFAULT = 100
 SUM_MAX = 1000
 CACHE_TTL_SECONDS = 30.0
-CONTEXT_MESSAGES = 30
+CONTEXT_MESSAGES = 5
 
 RESPONSE_CACHE = ResponseCache(CACHE_TTL_SECONDS)
 
@@ -532,10 +532,10 @@ async def on_plain_text(
         context = history_text(message.chat.id, CONTEXT_MESSAGES)
         if context:
             user_text = (
-                f"Переписка в чате (последние {CONTEXT_MESSAGES} сообщений, "
-                "последнее — текущее):\n"
+                "Небольшой фон — последние сообщения в чате "
+                "(последняя строка — текущее сообщение):\n"
                 f"{context}\n\n"
-                "Ответь на последнее сообщение с учётом всей переписки."
+                "Ответь на текущее сообщение, учитывая фон выше."
             )
     await ask_llm(
         message, llm, config, system_prompt, user_text, queued_at=queued_at, temperature=temperature
