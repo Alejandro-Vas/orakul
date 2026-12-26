@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from orakul.prompts import ANSWER_SYSTEM, SUMMARY_SYSTEM
+from bot.formatting import clean_answer
 
 load_dotenv(ROOT / ".env")
 
@@ -42,6 +43,7 @@ ANSWER_TEMPERATURE = 0.85
 SUMMARY_TEMPERATURE = 0.5
 DIALOGUE_TEMPERATURE = 0.9
 MIN_ANSWER_CHARS = 30
+MAX_ANSWER_CHARS = 500
 MIN_SUMMARY_CHARS = 40
 MIN_DIALOGUE_CHARS = 100
 
@@ -250,6 +252,17 @@ def is_truncated(finish_reason):
     return finish_reason == "length"
 
 
+def answer_ok(answer, finish):
+    """Ответ персоны: короткий, чистый русский, без ярлыков и markdown-структуры."""
+    if is_truncated(finish) or not is_clean_russian(answer):
+        return False
+    if not (MIN_ANSWER_CHARS <= len(answer) <= MAX_ANSWER_CHARS):
+        return False
+    if clean_answer(answer) != answer.strip():
+        return False
+    return True
+
+
 def load_teacher_key():
     key = os.environ.get("TEACHER_API_KEY")
     if key:
@@ -385,11 +398,11 @@ def generate_golden(teacher, count):
 
 
 def generate_answers(teacher, rng, target, existing):
-    questions = build_question_pool(teacher, int(target * 2))
+    questions = build_question_pool(teacher, int(target * 3))
     used = {row["question"] for row in existing}
     fresh = [question for question in questions if question not in used]
     rng.shuffle(fresh)
-    selected = fresh[: int(target * 1.8)]
+    selected = fresh[: int(target * 2.5)]
 
     accepted = []
     done = 0
@@ -408,10 +421,7 @@ def generate_answers(teacher, rng, target, existing):
             except Exception as exc:
                 print(f"ошибка ответа ({question[:30]}): {exc}", flush=True)
                 continue
-            truncated = is_truncated(finish)
-            clean = is_clean_russian(answer)
-            long_enough = len(answer) >= MIN_ANSWER_CHARS
-            if truncated or not clean or not long_enough:
+            if not answer_ok(answer, finish):
                 continue
             accepted.append({"type": "answer", "question": question, "answer": answer})
             if done % 20 == 0:
