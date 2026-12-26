@@ -9,7 +9,7 @@ Group=orakul
 WorkingDirectory=/opt/orakul
 ExecStart=/opt/orakul/.llama.cpp/build/bin/llama-server \
     -m /opt/orakul/models/orakul-1.5b-q4_k_m.gguf \
-    --host 127.0.0.1 --port 8080 -c 8192 --parallel 4
+    --host 127.0.0.1 --port 8082 -c 8192 --parallel 4
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true
