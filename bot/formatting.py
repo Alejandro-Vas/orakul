@@ -21,6 +21,12 @@ META_PHRASE_RE = re.compile(
     r"^(?:вот тебе ответ на твой вопрос|вот что происходит|если ты спросил(?:ишь)?)\s*:\s*",
     re.IGNORECASE,
 )
+MID_META_LABEL_RE = re.compile(
+    r"(?<=[.!?…])\s+(?:(?:точная|точное|короткая|коротко|итоговая|итоговый|ваша|мой|твой)\s+)?"
+    r"(?:суть|корень|вердикт|контекст|шутка|абсурд\w*|совет\w*|ответ\w*|вопрос\w*|"
+    r"проверк\w*|ситуаци\w*|короче|итог\w*|вывод\w*|тезис\w*|заключени\w*|резюме|подытог\w*)\s*:\s*",
+    re.IGNORECASE,
+)
 
 
 def clean_answer(text: str) -> str:
@@ -36,6 +42,7 @@ def clean_answer(text: str) -> str:
         line = SECTION_LABEL_RE.sub("", line)
         line = META_PHRASE_RE.sub("", line)
         line = META_LABEL_RE.sub("", line)
+        line = MID_META_LABEL_RE.sub(" ", line)
         lines.append(line)
     text = "\n".join(lines)
     text = re.sub(r"\n{3,}", "\n\n", text)

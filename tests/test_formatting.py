@@ -40,6 +40,19 @@ class CleanAnswerTest(unittest.TestCase):
             clean_answer("Голова как трамплин: режим"), "Голова как трамплин: режим"
         )
 
+    def test_strips_mid_sentence_labels(self):
+        self.assertEqual(
+            clean_answer("Пей кофе. Вердикт: утро началось."), "Пей кофе. утро началось."
+        )
+        self.assertEqual(
+            clean_answer("Жизнь сложна. Мой совет: не бойся."), "Жизнь сложна. не бойся."
+        )
+        self.assertEqual(clean_answer("Что делать? Ответ: жить."), "Что делать? жить.")
+
+    def test_keeps_reflection_arrow_format(self):
+        text = "🤔 Размышляю: думаем.\n→ Ответ: да."
+        self.assertEqual(clean_answer(text), text)
+
     def test_collapses_blank_lines(self):
         self.assertEqual(clean_answer("a\n\n\n\nb"), "a\n\nb")
 

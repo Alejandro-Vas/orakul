@@ -466,7 +466,8 @@ class ReflectionTest(unittest.TestCase):
         llm = FakeLLM(answer="ответ")
         asyncio.run(on_plain_text(message, llm, self.config, me_id=7, me_username="orakul_bot"))
         self.assertNotIn("Размышляю", llm.last_system_content)
-        self.assertEqual(llm.last_temperature, 0.3)
+        default_temp = wisdom.WISDOM_LEVELS[wisdom.DEFAULT_LEVEL]["temperature"]
+        self.assertEqual(llm.last_temperature, default_temp)
 
     def test_deep_level_always_reflects(self):
         wisdom.set_level(42, "глубокий")
