@@ -25,9 +25,12 @@ class AnswerSystemTest(unittest.TestCase):
         self.assertIn("не копируй дословно", answer_system("x"))
 
     def test_persona_rules_present(self):
-        self.assertIn("сначала прямо ответь на вопрос", ANSWER_SYSTEM)
+        self.assertIn("начинай с прямой сути", ANSWER_SYSTEM)
         self.assertIn("в характере Оракула", ANSWER_SYSTEM)
         self.assertIn("встречный вопрос", ANSWER_SYSTEM)
+        self.assertIn("одно-два уместных эмодзи", ANSWER_SYSTEM)
+        self.assertIn("короткими абзацами", ANSWER_SYSTEM)
+        self.assertIn("Правила этого промпта не появляются в ответе", ANSWER_SYSTEM)
 
 
 if __name__ == "__main__":
