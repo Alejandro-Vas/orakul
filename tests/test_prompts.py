@@ -1,0 +1,34 @@
+"""Тесты промпта ответа: ротация примеров и правила персоны."""
+import unittest
+
+from orakul.prompts import ANSWER_EXAMPLES, ANSWER_SYSTEM, answer_system
+
+
+class AnswerSystemTest(unittest.TestCase):
+    def test_base_prompt_has_no_fixed_examples(self):
+        self.assertNotIn("Леха проснулся в семь", ANSWER_SYSTEM)
+        self.assertNotIn("Примеры", ANSWER_SYSTEM)
+
+    def test_rotation_picks_three_examples_from_pool(self):
+        prompt = answer_system("seed-1")
+        matched = [ex for ex in ANSWER_EXAMPLES if f"«{ex[0]}»" in prompt]
+        self.assertEqual(len(matched), 3)
+
+    def test_same_seed_gives_same_prompt(self):
+        self.assertEqual(answer_system("abc"), answer_system("abc"))
+
+    def test_different_seeds_diversify_examples(self):
+        prompts = {answer_system(f"seed-{i}") for i in range(10)}
+        self.assertGreater(len(prompts), 1)
+
+    def test_examples_carry_no_copy_instruction(self):
+        self.assertIn("не копируй дословно", answer_system("x"))
+
+    def test_persona_rules_present(self):
+        self.assertIn("сначала прямо ответь на вопрос", ANSWER_SYSTEM)
+        self.assertIn("в характере Оракула", ANSWER_SYSTEM)
+        self.assertIn("встречный вопрос", ANSWER_SYSTEM)
+
+
+if __name__ == "__main__":
+    unittest.main()

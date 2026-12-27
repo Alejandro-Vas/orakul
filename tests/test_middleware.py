@@ -9,7 +9,7 @@ from aiogram.types import Chat, Message, User
 
 from bot.handlers import RESPONSE_CACHE, THINKING_NOTICES
 from bot.middleware import UserQueueMiddleware
-from orakul.prompts import ANSWER_SYSTEM
+from orakul.prompts import answer_system
 
 
 def make_message(
@@ -120,7 +120,7 @@ class UserQueueMiddlewareTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_cache_hit_skips_token_wait(self):
         RESPONSE_CACHE.clear()
-        RESPONSE_CACHE.set(1, ANSWER_SYSTEM, "повтор", "кеш-ответ")
+        RESPONSE_CACHE.set(1, answer_system("повтор"), "повтор", "кеш-ответ")
         middleware = UserQueueMiddleware(
             max_concurrent=4,
             rate_limit_seconds=0.3,
@@ -137,7 +137,7 @@ class UserQueueMiddlewareTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_cache_hits_are_floored_per_chat(self):
         RESPONSE_CACHE.clear()
-        RESPONSE_CACHE.set(1, ANSWER_SYSTEM, "повтор", "кеш-ответ")
+        RESPONSE_CACHE.set(1, answer_system("повтор"), "повтор", "кеш-ответ")
         middleware = UserQueueMiddleware(
             max_concurrent=4,
             rate_limit_seconds=0,
@@ -255,7 +255,7 @@ class ThinkingNoticeTest(unittest.IsolatedAsyncioTestCase):
         bot = NoticeBot()
         middleware = self._middleware()
         RESPONSE_CACHE.clear()
-        RESPONSE_CACHE.set(1, ANSWER_SYSTEM, "повтор", "кеш-ответ")
+        RESPONSE_CACHE.set(1, answer_system("повтор"), "повтор", "кеш-ответ")
 
         async def handler(event, data):
             pass

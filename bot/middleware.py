@@ -16,7 +16,7 @@ from bot.handlers import (
     send_thinking_notice,
 )
 from bot.wisdom import apply_wisdom
-from orakul.prompts import ANSWER_SYSTEM, SUMMARY_SYSTEM
+from orakul.prompts import SUMMARY_SYSTEM, answer_system
 
 logger = logging.getLogger(__name__)
 
@@ -159,7 +159,7 @@ class UserQueueMiddleware(BaseMiddleware):
             prompt = SUMMARY_SYSTEM
             key_text = source
         else:
-            prompt, _temperature = apply_wisdom(author.id, ANSWER_SYSTEM)
+            prompt, _temperature = apply_wisdom(author.id, answer_system(text))
             key_text = text
         return RESPONSE_CACHE.get(author.id, prompt, key_text) is not None
 

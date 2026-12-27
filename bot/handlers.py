@@ -28,7 +28,7 @@ from bot.wisdom import (
 from orakul import storage
 from orakul.config import Config
 from orakul.llm import LLMClient, LLMError
-from orakul.prompts import ANSWER_SYSTEM, PREDICT_SYSTEM, REFLECT_SYSTEM, SUMMARY_SYSTEM
+from orakul.prompts import PREDICT_SYSTEM, REFLECT_SYSTEM, SUMMARY_SYSTEM, answer_system
 
 router = Router()
 
@@ -700,7 +700,7 @@ async def on_plain_text(
     author = message.from_user
     author_id = author.id if author is not None else None
     reflect = wants_reflection(text)
-    base_prompt = REFLECT_SYSTEM if reflect else ANSWER_SYSTEM
+    base_prompt = REFLECT_SYSTEM if reflect else answer_system(text)
     system_prompt, temperature = apply_wisdom(author_id, base_prompt)
     if reflect:
         temperature = max(temperature, 0.5)

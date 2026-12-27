@@ -15,7 +15,7 @@ import time
 
 from orakul.config import Config
 from orakul.llm import LLMClient, LLMError
-from orakul.prompts import ANSWER_SYSTEM, SUMMARY_SYSTEM
+from orakul.prompts import SUMMARY_SYSTEM, answer_system
 
 BOLD = "\033[1m"
 DIM = "\033[2m"
@@ -132,7 +132,7 @@ async def main() -> None:
             show_help()
             continue
 
-        await ask(llm, ANSWER_SYSTEM, truncate(line, config.max_input_chars), temperature)
+        await ask(llm, answer_system(line), truncate(line, config.max_input_chars), temperature)
 
     print(f"{GREEN}Пока!{RESET}")
 
