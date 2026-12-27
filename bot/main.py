@@ -55,6 +55,11 @@ async def main() -> None:
             BotCommand(command="start", description="что умею"),
             BotCommand(command="sum", description="суммаризировать сообщение или текст"),
             BotCommand(command="wisdom", description="моя мудрость: игривый / сбалансированный / глубокий"),
+            BotCommand(command="remember", description="запомнить факт о тебе (или /запомни)"),
+            BotCommand(command="facts", description="что Оракул помнит (или /факты)"),
+            BotCommand(command="forget", description="стереть память о тебе (или /забыть)"),
+            BotCommand(command="predict", description="предсказание на день (или /предсказание)"),
+            BotCommand(command="think", description="размышления вслух (или /подумай)"),
             BotCommand(command="help", description="помощь"),
         ]
     )

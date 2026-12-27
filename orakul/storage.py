@@ -9,6 +9,7 @@ from alembic import command
 from alembic.config import Config
 
 MAX_TEXT_CHARS = 2000
+MAX_FACT_CHARS = 500
 
 
 def connect(db_path: str) -> sqlite3.Connection:
@@ -366,3 +367,41 @@ def _top_users(conn: sqlite3.Connection, since: float) -> list[dict]:
         (since,),
     ).fetchall()
     return [dict(row) for row in rows]
+
+
+def add_user_fact(db_path: str, *, user_id: int, fact: str) -> int:
+    """Сохраняет факт о юзере (обрезает до MAX_FACT_CHARS), возвращает id записи."""
+    conn = connect(db_path)
+    try:
+        cursor = conn.execute(
+            "INSERT INTO user_facts (user_id, fact, created_at) VALUES (?, ?, ?)",
+            (user_id, fact[:MAX_FACT_CHARS], time.time()),
+        )
+        conn.commit()
+        return cursor.lastrowid
+    finally:
+        conn.close()
+
+
+def get_user_facts(db_path: str, user_id: int) -> list[str]:
+    """Все факты юзера в порядке добавления."""
+    conn = connect(db_path)
+    try:
+        rows = conn.execute(
+            "SELECT fact FROM user_facts WHERE user_id = ? ORDER BY id",
+            (user_id,),
+        ).fetchall()
+        return [row["fact"] for row in rows]
+    finally:
+        conn.close()
+
+
+def clear_user_facts(db_path: str, user_id: int) -> int:
+    """Удаляет все факты юзера, возвращает число удалённых записей."""
+    conn = connect(db_path)
+    try:
+        cursor = conn.execute("DELETE FROM user_facts WHERE user_id = ?", (user_id,))
+        conn.commit()
+        return cursor.rowcount
+    finally:
+        conn.close()

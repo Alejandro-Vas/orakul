@@ -447,5 +447,55 @@ class MigrationTest(unittest.TestCase):
         self.assertIn("total_ms", columns)
 
 
+class UserFactsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = str(Path(self.tmp.name) / "facts.db")
+        storage.init_db(self.db)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_add_and_get_roundtrip(self):
+        storage.add_user_fact(self.db, user_id=42, fact="не любит понедельники")
+        self.assertEqual(storage.get_user_facts(self.db, 42), ["не любит понедельники"])
+
+    def test_facts_ordered_by_insertion(self):
+        storage.add_user_fact(self.db, user_id=42, fact="первый")
+        storage.add_user_fact(self.db, user_id=42, fact="второй")
+        self.assertEqual(storage.get_user_facts(self.db, 42), ["первый", "второй"])
+
+    def test_facts_isolated_per_user(self):
+        storage.add_user_fact(self.db, user_id=1, fact="факт юзера 1")
+        storage.add_user_fact(self.db, user_id=2, fact="факт юзера 2")
+        self.assertEqual(storage.get_user_facts(self.db, 1), ["факт юзера 1"])
+        self.assertEqual(storage.get_user_facts(self.db, 2), ["факт юзера 2"])
+
+    def test_unknown_user_has_no_facts(self):
+        self.assertEqual(storage.get_user_facts(self.db, 999), [])
+
+    def test_fact_truncated_to_max_chars(self):
+        storage.add_user_fact(self.db, user_id=42, fact="x" * (storage.MAX_FACT_CHARS + 100))
+        facts = storage.get_user_facts(self.db, 42)
+        self.assertEqual(len(facts[0]), storage.MAX_FACT_CHARS)
+
+    def test_clear_removes_all_and_returns_count(self):
+        storage.add_user_fact(self.db, user_id=42, fact="один")
+        storage.add_user_fact(self.db, user_id=42, fact="два")
+        removed = storage.clear_user_facts(self.db, 42)
+        self.assertEqual(removed, 2)
+        self.assertEqual(storage.get_user_facts(self.db, 42), [])
+
+    def test_clear_missing_user_returns_zero(self):
+        self.assertEqual(storage.clear_user_facts(self.db, 999), 0)
+
+    def test_clear_does_not_touch_other_users(self):
+        storage.add_user_fact(self.db, user_id=1, fact="юзер 1")
+        storage.add_user_fact(self.db, user_id=2, fact="юзер 2")
+        storage.clear_user_facts(self.db, 1)
+        self.assertEqual(storage.get_user_facts(self.db, 1), [])
+        self.assertEqual(storage.get_user_facts(self.db, 2), ["юзер 2"])
+
+
 if __name__ == "__main__":
     unittest.main()

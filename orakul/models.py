@@ -28,3 +28,14 @@ class Event(Base):
         Index("idx_events_ts", "ts"),
         Index("idx_events_msg", "msg_id"),
     )
+
+
+class UserFact(Base):
+    __tablename__ = "user_facts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    fact: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[float] = mapped_column(REAL, nullable=False)
+
+    __table_args__ = (Index("idx_user_facts_user", "user_id"),)

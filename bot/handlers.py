@@ -2,6 +2,7 @@
 import asyncio
 import random
 import time
+from datetime import date
 
 from aiogram import Bot, F, Router
 from aiogram.enums import ChatAction
@@ -13,7 +14,7 @@ from bot.cache import ResponseCache
 from bot.formatting import clean_answer, split_for_telegram
 from bot.gating import is_bot_mentioned, is_reply_to_bot
 from bot.history import add_to_history, history_count, history_text
-from bot.intents import detect_intents
+from bot.intents import detect_intents, extract_fact, wants_reflection
 from bot.stickers import add_sticker, pack_sticker_ids, random_sticker
 from bot.wisdom import (
     WISDOM_LEVELS,
@@ -26,7 +27,7 @@ from bot.wisdom import (
 from orakul import storage
 from orakul.config import Config
 from orakul.llm import LLMClient, LLMError
-from orakul.prompts import ANSWER_SYSTEM, SUMMARY_SYSTEM
+from orakul.prompts import ANSWER_SYSTEM, PREDICT_SYSTEM, REFLECT_SYSTEM, SUMMARY_SYSTEM
 
 router = Router()
 
@@ -37,6 +38,8 @@ CONTEXT_MESSAGES = 5
 
 RESPONSE_CACHE = ResponseCache(CACHE_TTL_SECONDS)
 
+PREDICTION_CACHE: dict[tuple[int, str], str] = {}
+
 HELP_TEXT = (
     "🔮 Привет! Я Оракул.\n\n"
     "Что умею:\n"
@@ -45,6 +48,10 @@ HELP_TEXT = (
     "(/sum 500 — последние 500, максимум 1000);\n"
     "— ✍️ /sum <текст> — суммаризация текста;\n"
     "— 🧘 /wisdom — моя мудрость: игривый · сбалансированный · глубокий;\n"
+    "— 📌 /запомни <факт> — запомню факт о тебе и вплету в ответы;\n"
+    "— 🧠 /факты — что я о тебе помню; /забыть — стереть всё;\n"
+    "— 🔮 /предсказание — ироничный прогноз на день;\n"
+    "— 🤔 /подумай <вопрос> — размышлю вслух и отвечу по сути;\n"
     "— 💬 в личке просто напиши вопрос — отвечу по делу.\n\n"
     "👥 В группе коплю историю; отвечаю, если меня упомянули или ответили на моё сообщение."
 )
@@ -175,6 +182,31 @@ def _summary_prefix(count: int | None) -> str:
     return f"{random.choice(SUMMARY_INTROS)} — {count} {_messages_word(count)}:\n\n"
 
 
+def _facts_word(count: int) -> str:
+    """Русская плюрализация: 1 факт, 2 факта, 5 фактов."""
+    if count % 10 == 1 and count % 100 != 11:
+        return "факт"
+    if 2 <= count % 10 <= 4 and (count % 100 < 10 or count % 100 >= 20):
+        return "факта"
+    return "фактов"
+
+
+MAX_FACTS_IN_PROMPT = 10
+
+
+def facts_block(facts: list[str]) -> str:
+    """Блок фактов о собеседнике для системного промпта; пустая строка, если фактов нет."""
+    if not facts:
+        return ""
+    lines = "\n".join(f"- {fact}" for fact in facts[:MAX_FACTS_IN_PROMPT])
+    return (
+        "\n\nЧто ты знаешь о собеседнике:\n"
+        f"{lines}\n"
+        "Используй это при ответах: если факт уместен к теме — обыграй его "
+        "в ответе одной фразой, не перечисляя всё подряд."
+    )
+
+
 def log_message_event(
     message: Message,
     config: Config,
@@ -278,14 +310,15 @@ async def ask_llm(
     queued_at: float | None = None,
     temperature: float = 0.3,
     prefix: str = "",
-) -> None:
+) -> str | None:
     """Показывает «печатает», дёргает модель, логирует ответ с длительностью и отвечает.
 
     Заглушку «Оракул размышляет» отправляет и удаляет middleware — до и после
     вызова этого хендлера, поэтому здесь её нет.
 
     duration_ms — чистое время inference; total_ms — от поступления запроса
-    (постановки в очередь) до готовности ответа."""
+    (постановки в очередь) до готовности ответа. Возвращает отправленный текст
+    или None, если модель ответила ошибкой."""
     author = message.from_user
     cache_text = user_text
     if author is not None:
@@ -301,7 +334,7 @@ async def ask_llm(
                 total_ms=_elapsed_ms(queued_at),
             )
             await send_long(message, prefix + cached)
-            return
+            return prefix + cached
 
     await message.bot.send_chat_action(chat_id=message.chat.id, action=ChatAction.TYPING)
 
@@ -330,7 +363,7 @@ async def ask_llm(
             total_ms=_elapsed_ms(queued_at),
         )
         await _answer_chunk(message, f"⚡ Модель не ответила: {exc}")
-        return
+        return None
 
     duration_ms = (time.monotonic() - started) * 1000
     cleaned = clean_answer(answer)
@@ -347,6 +380,7 @@ async def ask_llm(
         total_ms=_elapsed_ms(queued_at),
     )
     await send_long(message, sent)
+    return sent
 
 
 @router.message(CommandStart())
@@ -396,11 +430,19 @@ async def apply_intents(
     config: Config,
     wants_summary: bool,
     wants_wisdom: bool,
+    wants_remember: bool = False,
     me_id: int | None = None,
     queued_at: float | None = None,
 ) -> None:
-    """Выполняет распознанные действия: поднять мудрость и/или суммаризовать."""
+    """Выполняет распознанные действия: запомнить факт, поднять мудрость и/или суммаризовать."""
     author = message.from_user
+    if wants_remember and author is not None:
+        fact = extract_fact(message.text or "")
+        if fact:
+            storage.add_user_fact(config.db_path, user_id=author.id, fact=fact)
+            await message.answer(f"📌 Запомнил: «{fact}». Вплету, когда будет к месту.")
+        else:
+            await message.answer("✍️ Что запомнить? Напиши: запомни <факт>.")
     if wants_wisdom and author is not None:
         level = step_up(author.id)
         await message.answer(f"🧘 Моя мудрость: {level}. Применяю к ответам.")
@@ -497,6 +539,118 @@ async def on_summarize(
     )
 
 
+@router.message(Command("запомни", "remember"))
+async def on_remember(message: Message, config: Config) -> None:
+    """Команда /запомни <факт>: сохраняет факт о юзере в память."""
+    log_message_event(message, config, "in", message.text or "")
+    author = message.from_user
+    if author is None:
+        await message.answer("🤔 Анонимов я не запоминаю — напиши из лички.")
+        return
+    _, _, args = (message.text or "").partition(" ")
+    fact = args.strip()
+    if not fact:
+        await message.answer(
+            "✍️ Формат: /запомни <факт> — например: /запомни не люблю понедельники."
+        )
+        return
+    storage.add_user_fact(config.db_path, user_id=author.id, fact=fact)
+    await message.answer(f"📌 Запомнил: «{fact}». Вплету, когда будет к месту.")
+
+
+@router.message(Command("факты", "facts"))
+async def on_facts(message: Message, config: Config) -> None:
+    """Команда /факты: список фактов о юзере, которые Оракул помнит."""
+    log_message_event(message, config, "in", message.text or "")
+    author = message.from_user
+    if author is None:
+        await message.answer("🤔 У анонимов памяти нет.")
+        return
+    facts = storage.get_user_facts(config.db_path, author.id)
+    if not facts:
+        await message.answer("🧠 Пусто. Добавь факт: /запомни <факт>.")
+        return
+    lines = "\n".join(f"{i}. {fact}" for i, fact in enumerate(facts, 1))
+    await message.answer(f"📌 Я помню о тебе:\n{lines}\n\nСтереть: /забыть")
+
+
+@router.message(Command("забыть", "forget"))
+async def on_forget(message: Message, config: Config) -> None:
+    """Команда /забыть: стирает все факты о юзере."""
+    log_message_event(message, config, "in", message.text or "")
+    author = message.from_user
+    if author is None:
+        await message.answer("🤔 Анонимов я и не запоминал.")
+        return
+    removed = storage.clear_user_facts(config.db_path, author.id)
+    if removed == 0:
+        await message.answer("🧠 Стирать нечего — память о тебе пуста.")
+        return
+    await message.answer(f"🧹 Забыл {removed} {_facts_word(removed)}. Память чиста.")
+
+
+@router.message(Command("предсказание", "predict"))
+async def on_predict(
+    message: Message,
+    llm: LLMClient,
+    config: Config,
+    queued_at: float | None = None,
+) -> None:
+    """Команда /предсказание: одно ироничное предсказание на день; в тот же день — из кэша."""
+    log_message_event(message, config, "in", message.text or "")
+    author = message.from_user
+    if author is None:
+        await message.answer("🔮 Анонимам предсказания не сулят — напиши из лички.")
+        return
+    cache_key = (author.id, date.today().isoformat())
+    cached = PREDICTION_CACHE.get(cache_key)
+    if cached is not None:
+        await message.answer(cached)
+        return
+    facts = storage.get_user_facts(config.db_path, author.id)
+    sent = await ask_llm(
+        message,
+        llm,
+        config,
+        PREDICT_SYSTEM + facts_block(facts),
+        "Предскажи на сегодня.",
+        queued_at=queued_at,
+        temperature=0.7,
+    )
+    if sent is not None:
+        PREDICTION_CACHE[cache_key] = sent
+
+
+@router.message(Command("подумай", "think"))
+async def on_think(
+    message: Message,
+    llm: LLMClient,
+    config: Config,
+    queued_at: float | None = None,
+) -> None:
+    """Команда /подумай <вопрос>: размышляет вслух и отвечает по сути."""
+    log_message_event(message, config, "in", message.text or "")
+    _, _, args = (message.text or "").partition(" ")
+    question = args.strip()
+    if not question:
+        await message.answer("🤔 Над чем размышлять? Формат: /подумай <вопрос>.")
+        return
+    author = message.from_user
+    author_id = author.id if author is not None else None
+    system_prompt, temperature = apply_wisdom(author_id, REFLECT_SYSTEM)
+    if author_id is not None:
+        system_prompt += facts_block(storage.get_user_facts(config.db_path, author_id))
+    await ask_llm(
+        message,
+        llm,
+        config,
+        system_prompt,
+        question,
+        queued_at=queued_at,
+        temperature=max(temperature, 0.5),
+    )
+
+
 @router.message(F.text & ~F.text.startswith("/"))
 async def on_plain_text(
     message: Message,
@@ -508,8 +662,8 @@ async def on_plain_text(
 ) -> None:
     """Свободный текст: пишем в БД; в историю — если не распознано действие. Отвечаем в личке, в группе — по упоминанию или на ответ. В группе модели даётся история чата (CONTEXT_MESSAGES) как контекст."""
     text = message.text or ""
-    wants_summary, wants_wisdom = detect_intents(text)
-    has_intents = wants_summary or wants_wisdom
+    wants_summary, wants_wisdom, wants_remember = detect_intents(text)
+    has_intents = wants_summary or wants_wisdom or wants_remember
     if not has_intents:
         add_to_history(message)
     log_message_event(message, config, "in", text)
@@ -521,13 +675,19 @@ async def on_plain_text(
         return
     if has_intents:
         await apply_intents(
-            message, llm, config, wants_summary, wants_wisdom,
+            message, llm, config, wants_summary, wants_wisdom, wants_remember,
             me_id=me_id, queued_at=queued_at,
         )
         return
     author = message.from_user
     author_id = author.id if author is not None else None
-    system_prompt, temperature = apply_wisdom(author_id, ANSWER_SYSTEM)
+    reflect = wants_reflection(text) or get_level(author_id) == "глубокий"
+    base_prompt = REFLECT_SYSTEM if reflect else ANSWER_SYSTEM
+    system_prompt, temperature = apply_wisdom(author_id, base_prompt)
+    if reflect:
+        temperature = max(temperature, 0.5)
+    if author_id is not None:
+        system_prompt += facts_block(storage.get_user_facts(config.db_path, author_id))
     user_text = text
     if not is_private:
         context = history_text(message.chat.id, CONTEXT_MESSAGES)

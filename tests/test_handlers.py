@@ -3,10 +3,13 @@ import unittest
 from types import SimpleNamespace
 
 from bot.handlers import (
+    MAX_FACTS_IN_PROMPT,
     SUM_MAX,
     SUMMARY_INTROS,
+    _facts_word,
     _messages_word,
     _summary_prefix,
+    facts_block,
     parse_sum_command,
 )
 
@@ -65,6 +68,41 @@ class SummaryIntroTest(unittest.TestCase):
             self.assertIn(f"{count} {_messages_word(count)}:", prefix)
             self.assertTrue(prefix.endswith(":\n\n"))
             self.assertIn(intro, SUMMARY_INTROS)
+
+
+class FactsWordTest(unittest.TestCase):
+    def test_plural_one(self):
+        self.assertEqual(_facts_word(1), "факт")
+        self.assertEqual(_facts_word(21), "факт")
+        self.assertEqual(_facts_word(101), "факт")
+
+    def test_plural_few(self):
+        self.assertEqual(_facts_word(2), "факта")
+        self.assertEqual(_facts_word(3), "факта")
+        self.assertEqual(_facts_word(122), "факта")
+
+    def test_plural_many(self):
+        self.assertEqual(_facts_word(0), "фактов")
+        self.assertEqual(_facts_word(5), "фактов")
+        self.assertEqual(_facts_word(11), "фактов")
+        self.assertEqual(_facts_word(111), "фактов")
+
+
+class FactsBlockTest(unittest.TestCase):
+    def test_empty_facts_gives_empty_block(self):
+        self.assertEqual(facts_block([]), "")
+
+    def test_block_lists_facts(self):
+        block = facts_block(["факт один", "факт два"])
+        self.assertIn("Что ты знаешь о собеседнике", block)
+        self.assertIn("- факт один", block)
+        self.assertIn("- факт два", block)
+
+    def test_block_respects_limit(self):
+        facts = [f"факт-{i}" for i in range(MAX_FACTS_IN_PROMPT + 5)]
+        block = facts_block(facts)
+        self.assertEqual(block.count("- факт-"), MAX_FACTS_IN_PROMPT)
+        self.assertNotIn(f"факт-{MAX_FACTS_IN_PROMPT}", block)
 
 
 if __name__ == "__main__":

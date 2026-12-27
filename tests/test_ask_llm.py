@@ -48,6 +48,7 @@ class FakeLLM:
         self._answer = answer
         self._error = error
         self.last_user_content = None
+        self.last_system_content = None
         self.last_temperature = None
         self.calls = 0
 
@@ -55,6 +56,7 @@ class FakeLLM:
         if self._error is not None:
             raise self._error
         self.calls += 1
+        self.last_system_content = messages[0]["content"]
         self.last_user_content = messages[-1]["content"]
         self.last_temperature = kwargs.get("temperature")
         return self._answer

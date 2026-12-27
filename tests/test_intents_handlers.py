@@ -6,8 +6,22 @@ from collections import deque
 from pathlib import Path
 from types import SimpleNamespace
 
-from bot import history, wisdom
-from bot.handlers import RESPONSE_CACHE, SUMMARY_INTROS, apply_intents, on_plain_text, on_summarize
+from orakul.llm import LLMError
+
+from bot import handlers, history, wisdom
+from bot.handlers import (
+    PREDICTION_CACHE,
+    RESPONSE_CACHE,
+    SUMMARY_INTROS,
+    apply_intents,
+    on_facts,
+    on_forget,
+    on_plain_text,
+    on_predict,
+    on_remember,
+    on_summarize,
+    on_think,
+)
 from tests.test_ask_llm import FakeBot, FakeLLM
 from orakul import storage
 from orakul.config import Config
@@ -123,6 +137,22 @@ class ApplyIntentsTest(unittest.TestCase):
         self.assertIn("глубокий", message.answers[0])
         self.assertIn("Не нашёл", message.answers[1])
 
+    def test_remember_saves_fact_and_confirms(self):
+        message = IntentMessage("запомни, что я люблю кофе")
+        llm = FakeLLM(answer="ок")
+        asyncio.run(apply_intents(message, llm, self.config, False, False, True))
+        self.assertEqual(storage.get_user_facts(self.db, 42), ["я люблю кофе"])
+        self.assertIn("Запомнил", message.answers[0])
+        self.assertIn("я люблю кофе", message.answers[0])
+        self.assertEqual(llm.calls, 0)
+
+    def test_remember_without_fact_asks_to_clarify(self):
+        message = IntentMessage("запомни")
+        llm = FakeLLM(answer="ок")
+        asyncio.run(apply_intents(message, llm, self.config, False, False, True))
+        self.assertEqual(storage.get_user_facts(self.db, 42), [])
+        self.assertIn("Что запомнить", message.answers[0])
+
 
 class PlainTextIntentsTest(unittest.TestCase):
     def setUp(self):
@@ -197,6 +227,91 @@ class PlainTextIntentsTest(unittest.TestCase):
         asyncio.run(on_plain_text(message, llm, self.config, me_id=7, me_username="orakul_bot"))
         self.assertEqual(llm.last_user_content, "привет")
 
+    def test_remember_intent_saves_fact_without_llm(self):
+        message = IntentMessage("запомни, что я не люблю понедельники")
+        llm = FakeLLM(answer="ок")
+        asyncio.run(on_plain_text(message, llm, self.config, me_id=7, me_username="orakul_bot"))
+        self.assertEqual(storage.get_user_facts(self.db, 42), ["я не люблю понедельники"])
+        self.assertIn("Запомнил", message.answers[0])
+        self.assertEqual(llm.calls, 0)
+        self.assertIsNone(history.history_text(1, 100))
+
+    def test_facts_injected_into_system_prompt(self):
+        storage.add_user_fact(self.db, user_id=42, fact="люблю кофе")
+        message = IntentMessage("как дела?")
+        llm = FakeLLM(answer="ответ")
+        asyncio.run(on_plain_text(message, llm, self.config, me_id=7, me_username="orakul_bot"))
+        self.assertIn("Что ты знаешь о собеседнике", llm.last_system_content)
+        self.assertIn("люблю кофе", llm.last_system_content)
+
+    def test_without_facts_no_block_in_prompt(self):
+        message = IntentMessage("привет")
+        llm = FakeLLM(answer="ответ")
+        asyncio.run(on_plain_text(message, llm, self.config, me_id=7, me_username="orakul_bot"))
+        self.assertNotIn("Что ты знаешь о собеседнике", llm.last_system_content)
+
+
+class MemoryCommandsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = str(Path(self.tmp.name) / "memory.db")
+        storage.init_db(self.db)
+        self.config = make_config(self.db)
+        self.orig_history_path = history.HISTORY_PATH
+        history.HISTORY_PATH = Path(self.tmp.name) / "chat_history.json"
+        history.CHAT_HISTORY.clear()
+        RESPONSE_CACHE.clear()
+
+    def tearDown(self):
+        history.HISTORY_PATH = self.orig_history_path
+        history.CHAT_HISTORY.clear()
+        RESPONSE_CACHE.clear()
+        self.tmp.cleanup()
+
+    def test_remember_command_saves_fact(self):
+        message = IntentMessage("/запомни не люблю понедельники")
+        asyncio.run(on_remember(message, self.config))
+        self.assertEqual(storage.get_user_facts(self.db, 42), ["не люблю понедельники"])
+        self.assertIn("Запомнил", message.answers[0])
+
+    def test_remember_latin_alias(self):
+        message = IntentMessage("/remember кофе по утрам")
+        asyncio.run(on_remember(message, self.config))
+        self.assertEqual(storage.get_user_facts(self.db, 42), ["кофе по утрам"])
+
+    def test_remember_without_args_asks_format(self):
+        message = IntentMessage("/запомни")
+        asyncio.run(on_remember(message, self.config))
+        self.assertIn("Формат", message.answers[0])
+        self.assertEqual(storage.get_user_facts(self.db, 42), [])
+
+    def test_facts_command_lists_facts(self):
+        storage.add_user_fact(self.db, user_id=42, fact="первый")
+        storage.add_user_fact(self.db, user_id=42, fact="второй")
+        message = IntentMessage("/факты")
+        asyncio.run(on_facts(message, self.config))
+        self.assertIn("первый", message.answers[0])
+        self.assertIn("второй", message.answers[0])
+        self.assertIn("Стереть", message.answers[0])
+
+    def test_facts_command_empty_memory(self):
+        message = IntentMessage("/факты")
+        asyncio.run(on_facts(message, self.config))
+        self.assertIn("Пусто", message.answers[0])
+
+    def test_forget_command_clears_memory(self):
+        storage.add_user_fact(self.db, user_id=42, fact="один")
+        storage.add_user_fact(self.db, user_id=42, fact="два")
+        message = IntentMessage("/забыть")
+        asyncio.run(on_forget(message, self.config))
+        self.assertEqual(storage.get_user_facts(self.db, 42), [])
+        self.assertIn("Забыл 2 факта", message.answers[0])
+
+    def test_forget_command_empty_memory(self):
+        message = IntentMessage("/забыть")
+        asyncio.run(on_forget(message, self.config))
+        self.assertIn("Стирать нечего", message.answers[0])
+
 
 class SummarizeIntroTest(unittest.TestCase):
     def setUp(self):
@@ -231,6 +346,149 @@ class SummarizeIntroTest(unittest.TestCase):
         asyncio.run(on_summarize(message, llm, self.config))
         self.assertEqual(message.answers, ["выжимка"])
         self.assertEqual(llm.last_user_content, "вот текст")
+
+
+class PredictionTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = str(Path(self.tmp.name) / "predict.db")
+        storage.init_db(self.db)
+        self.config = make_config(self.db)
+        self.orig_history_path = history.HISTORY_PATH
+        history.HISTORY_PATH = Path(self.tmp.name) / "chat_history.json"
+        history.CHAT_HISTORY.clear()
+        RESPONSE_CACHE.clear()
+        PREDICTION_CACHE.clear()
+
+    def tearDown(self):
+        history.HISTORY_PATH = self.orig_history_path
+        history.CHAT_HISTORY.clear()
+        RESPONSE_CACHE.clear()
+        PREDICTION_CACHE.clear()
+        self.tmp.cleanup()
+
+    def test_predict_answers_once_per_day(self):
+        llm = FakeLLM(answer="Сегодня судьба подбросит тебе кофе.")
+        first = IntentMessage("/предсказание")
+        asyncio.run(on_predict(first, llm, self.config))
+        second = IntentMessage("/предсказание")
+        asyncio.run(on_predict(second, llm, self.config))
+        self.assertEqual(llm.calls, 1)
+        self.assertEqual(second.answers, first.answers)
+
+    def test_prediction_cache_is_per_day(self):
+        llm = FakeLLM(answer="прогноз дня")
+        first = IntentMessage("/предсказание")
+        asyncio.run(on_predict(first, llm, self.config))
+        self.assertEqual(llm.calls, 1)
+
+        real_date = handlers.date
+
+        class OtherDay:
+            @staticmethod
+            def today():
+                return real_date(2000, 2, 1)
+
+        handlers.date = OtherDay
+        try:
+            RESPONSE_CACHE.clear()
+            second = IntentMessage("/предсказание")
+            asyncio.run(on_predict(second, llm, self.config))
+            self.assertEqual(llm.calls, 2)
+        finally:
+            handlers.date = real_date
+
+    def test_predict_injects_facts(self):
+        storage.add_user_fact(self.db, user_id=42, fact="не любит понедельники")
+        message = IntentMessage("/предсказание")
+        llm = FakeLLM(answer="прогноз")
+        asyncio.run(on_predict(message, llm, self.config))
+        self.assertIn("не любит понедельники", llm.last_system_content)
+        self.assertEqual(llm.last_user_content, "Предскажи на сегодня.")
+
+    def test_predict_error_is_not_cached(self):
+        llm = FakeLLM(error=LLMError("туманы пророчеств иссякли"))
+        first = IntentMessage("/предсказание")
+        asyncio.run(on_predict(first, llm, self.config))
+        self.assertIn("туманы", first.answers[0])
+        self.assertEqual(len(PREDICTION_CACHE), 0)
+        llm._error = None
+        llm._answer = "теперь прогноз"
+        second = IntentMessage("/предсказание")
+        asyncio.run(on_predict(second, llm, self.config))
+        self.assertEqual(second.answers, ["теперь прогноз"])
+        self.assertEqual(llm.calls, 1)
+
+
+class ReflectionTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = str(Path(self.tmp.name) / "reflect.db")
+        storage.init_db(self.db)
+        self.config = make_config(self.db)
+        self.orig_history_path = history.HISTORY_PATH
+        self.orig_wisdom_path = wisdom.WISDOM_PATH
+        history.HISTORY_PATH = Path(self.tmp.name) / "chat_history.json"
+        wisdom.WISDOM_PATH = Path(self.tmp.name) / "wisdom.json"
+        history.CHAT_HISTORY.clear()
+        wisdom.USER_WISDOM.clear()
+        RESPONSE_CACHE.clear()
+
+    def tearDown(self):
+        history.HISTORY_PATH = self.orig_history_path
+        wisdom.WISDOM_PATH = self.orig_wisdom_path
+        history.CHAT_HISTORY.clear()
+        wisdom.USER_WISDOM.clear()
+        RESPONSE_CACHE.clear()
+        self.tmp.cleanup()
+
+    def test_deep_question_uses_reflect_prompt(self):
+        message = IntentMessage("в чём смысл жизни")
+        llm = FakeLLM(answer="🤔 Размышляю: …")
+        asyncio.run(on_plain_text(message, llm, self.config, me_id=7, me_username="orakul_bot"))
+        self.assertIn("Размышляю", llm.last_system_content)
+        self.assertEqual(llm.last_temperature, 0.5)
+
+    def test_explicit_podumay_in_free_text_reflects(self):
+        message = IntentMessage("подумай вслух про любовь")
+        llm = FakeLLM(answer="ответ")
+        asyncio.run(on_plain_text(message, llm, self.config, me_id=7, me_username="orakul_bot"))
+        self.assertIn("Размышляю", llm.last_system_content)
+
+    def test_factual_question_uses_answer_prompt(self):
+        message = IntentMessage("сколько стоит кофе")
+        llm = FakeLLM(answer="ответ")
+        asyncio.run(on_plain_text(message, llm, self.config, me_id=7, me_username="orakul_bot"))
+        self.assertNotIn("Размышляю", llm.last_system_content)
+        self.assertEqual(llm.last_temperature, 0.3)
+
+    def test_deep_level_always_reflects(self):
+        wisdom.set_level(42, "глубокий")
+        message = IntentMessage("как дела")
+        llm = FakeLLM(answer="ответ")
+        asyncio.run(on_plain_text(message, llm, self.config, me_id=7, me_username="orakul_bot"))
+        self.assertIn("Размышляю", llm.last_system_content)
+
+    def test_reflection_injects_facts(self):
+        storage.add_user_fact(self.db, user_id=42, fact="любит кофе")
+        message = IntentMessage("в чём смысл бытия")
+        llm = FakeLLM(answer="ответ")
+        asyncio.run(on_plain_text(message, llm, self.config, me_id=7, me_username="orakul_bot"))
+        self.assertIn("любит кофе", llm.last_system_content)
+
+    def test_think_command_uses_reflect_prompt(self):
+        message = IntentMessage("/подумай о чём бы ты подумал")
+        llm = FakeLLM(answer="ответ")
+        asyncio.run(on_think(message, llm, self.config))
+        self.assertIn("Размышляю", llm.last_system_content)
+        self.assertEqual(llm.last_user_content, "о чём бы ты подумал")
+
+    def test_think_command_without_question_asks(self):
+        message = IntentMessage("/подумай")
+        llm = FakeLLM(answer="ответ")
+        asyncio.run(on_think(message, llm, self.config))
+        self.assertIn("Над чем размышлять", message.answers[0])
+        self.assertEqual(llm.calls, 0)
 
 
 if __name__ == "__main__":
