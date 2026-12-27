@@ -17,21 +17,19 @@ class LLMClient:
         messages: list[dict],
         temperature: float = 0.3,
         max_tokens: int = 512,
-        top_k: int = 40,
         frequency_penalty: float = 0.3,
         presence_penalty: float = 0.2,
     ) -> str:
         """Один запрос chat/completions, возвращает текст ответа.
 
-        top_k и penalties — защита от дегенеративных петель повторов,
-        которые замечены у малых моделей на абстрактных промптах.
+        Штрафы за повторы снимают расползание малых моделей: петли
+        одинаковых токенов и многословие на длинных запросах.
         """
         payload = {
             "model": self._model,
             "messages": messages,
             "temperature": temperature,
             "max_tokens": max_tokens,
-            "top_k": top_k,
             "frequency_penalty": frequency_penalty,
             "presence_penalty": presence_penalty,
             "stream": False,

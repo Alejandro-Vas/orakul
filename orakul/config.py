@@ -32,7 +32,7 @@ class Config:
         return cls(
             bot_token=os.environ.get("BOT_TOKEN"),
             llm_base_url=os.environ["LLM_BASE_URL"].rstrip("/"),
-            llm_model=os.environ.get("LLM_MODEL", "qwen2.5-1.5b-instruct"),
+            llm_model=os.environ.get("LLM_MODEL", "qwen3.5-2b"),
             llm_timeout=float(os.environ.get("LLM_TIMEOUT", "180")),
             max_input_chars=int(os.environ.get("MAX_INPUT_CHARS", "8000")),
             max_concurrent_updates=int(os.environ.get("MAX_CONCURRENT_UPDATES", "4")),
