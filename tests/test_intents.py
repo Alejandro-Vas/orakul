@@ -1,5 +1,11 @@
 """Тесты распознавания намерений в свободном тексте."""
+import asyncio
 import unittest
+from datetime import datetime, timezone
+
+from aiogram import Bot
+from aiogram.filters.command import Command
+from aiogram.types import Chat, Message, User
 
 from bot.intents import detect_intents, extract_fact, wants_reflection
 
@@ -102,8 +108,44 @@ class WantsReflectionTest(unittest.TestCase):
         self.assertFalse(wants_reflection("какая погода за окном"))
         self.assertFalse(wants_reflection("2+2*2"))
 
+    def test_e_instead_of_je_reflects(self):
+        self.assertTrue(wants_reflection("в чем смысл жизни"))
+        self.assertTrue(wants_reflection("В ЧЕМ СМЫСЛ ЖИЗНИ"))
+
     def test_empty_text(self):
         self.assertFalse(wants_reflection(""))
+
+
+class CyrillicCommandFilterTest(unittest.TestCase):
+    """Русские slash-команды должны роутиться фильтром aiogram наравне с латинскими."""
+
+    def _message(self, text: str) -> Message:
+        return Message(
+            message_id=1,
+            date=datetime.now(timezone.utc),
+            chat=Chat(id=1, type="private"),
+            from_user=User(id=42, is_bot=False, first_name="Test"),
+            text=text,
+        )
+
+    def test_filter_routes_cyrillic_command(self):
+        bot = Bot(token="123456:TEST-AaBbCdEf")
+        router_filter = Command("запомни", "remember")
+        result = asyncio.run(router_filter(self._message("/запомни кофе"), bot))
+        self.assertIsInstance(result, dict)
+        self.assertEqual(result["command"].command, "запомни")
+
+    def test_filter_routes_latin_command(self):
+        bot = Bot(token="123456:TEST-AaBbCdEf")
+        router_filter = Command("facts", "факты")
+        result = asyncio.run(router_filter(self._message("/facts"), bot))
+        self.assertIsInstance(result, dict)
+        self.assertEqual(result["command"].command, "facts")
+
+    def test_filter_rejects_unknown_command(self):
+        bot = Bot(token="123456:TEST-AaBbCdEf")
+        router_filter = Command("remember")
+        self.assertFalse(asyncio.run(router_filter(self._message("/некоманда"), bot)))
 
 
 if __name__ == "__main__":

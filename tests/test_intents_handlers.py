@@ -455,6 +455,12 @@ class ReflectionTest(unittest.TestCase):
         asyncio.run(on_plain_text(message, llm, self.config, me_id=7, me_username="orakul_bot"))
         self.assertIn("Размышляю", llm.last_system_content)
 
+    def test_question_without_je_still_reflects(self):
+        message = IntentMessage("в чем смысл жишн")
+        llm = FakeLLM(answer="ответ")
+        asyncio.run(on_plain_text(message, llm, self.config, me_id=7, me_username="orakul_bot"))
+        self.assertIn("Размышляю", llm.last_system_content)
+
     def test_factual_question_uses_answer_prompt(self):
         message = IntentMessage("сколько стоит кофе")
         llm = FakeLLM(answer="ответ")

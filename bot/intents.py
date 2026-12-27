@@ -22,6 +22,11 @@ REMEMBER_HINTS = (
 )
 
 
+def _normalize(text: str) -> str:
+    """lower + ё→е: люди печатают «е» вместо «ё»; позиции символов сохраняются."""
+    return text.lower().replace("ё", "е")
+
+
 def _find_remember_hint(lowered: str) -> tuple[int, str] | None:
     """Первая позиция хинта, за которым не идёт буква: «запиши» — да, «запишите» — нет."""
     for hint in REMEMBER_HINTS:
@@ -36,7 +41,7 @@ def _find_remember_hint(lowered: str) -> tuple[int, str] | None:
 
 def detect_intents(text: str) -> tuple[bool, bool, bool]:
     """Возвращает (нужно_суммаризовать, нужно_стать_мудрее, нужно_запомнить) — поиск по ключевым словам, без учёта регистра."""
-    lowered = text.lower()
+    lowered = _normalize(text)
     wants_summary = any(hint in lowered for hint in SUMMARIZE_HINTS)
     wants_wisdom = any(hint in lowered for hint in WISDOM_UP_HINTS)
     wants_remember = _find_remember_hint(lowered) is not None
@@ -45,7 +50,7 @@ def detect_intents(text: str) -> tuple[bool, bool, bool]:
 
 def extract_fact(text: str) -> str | None:
     """Достаёт факт из текста с хинтом «запомни X»; None, если факта нет или он пуст."""
-    found = _find_remember_hint(text.lower())
+    found = _find_remember_hint(_normalize(text))
     if found is None:
         return None
     pos, hint = found
@@ -57,7 +62,7 @@ def extract_fact(text: str) -> str | None:
 
 EXPLICIT_REFLECT_HINTS = ("подумай", "подумать", "размышля", "поразмысл", "задумайся")
 DEEP_REFLECT_HINTS = (
-    "в чём смысл",
+    "в чем смысл",
     "смысл жизни",
     "смысл бытия",
     "зачем",
@@ -76,7 +81,7 @@ FACTUAL_MARKERS = ("сколько", "какой", "какая", "какие", "
 
 def wants_reflection(text: str) -> bool:
     """Нужно ли размышлять вслух: явная просьба «подумай» или глубокий вопрос без фактических маркеров."""
-    lowered = text.lower()
+    lowered = _normalize(text)
     if any(hint in lowered for hint in EXPLICIT_REFLECT_HINTS):
         return True
     if any(marker in lowered for marker in FACTUAL_MARKERS):
