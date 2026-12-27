@@ -8,8 +8,9 @@ User=orakul
 Group=orakul
 WorkingDirectory=/opt/orakul
 ExecStart=/opt/orakul/.llama.cpp/build/bin/llama-server \
-    -m /opt/orakul/models/orakul-1.5b-q4_k_m.gguf \
-    --host 127.0.0.1 --port 8082 -c 8192 --parallel 4
+    -m /opt/orakul/models/qwen3.5-2b-q4_k_m.gguf \
+    --host 127.0.0.1 --port 8082 -c 4096 --parallel 1 \
+    --chat-template-kwargs {"enable_thinking":false}
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true
