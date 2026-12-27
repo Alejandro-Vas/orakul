@@ -1,6 +1,7 @@
 """Хендлеры: команды и ответы на сообщения."""
 import asyncio
 import random
+import re
 import time
 from datetime import date
 
@@ -34,7 +35,24 @@ router = Router()
 SUM_DEFAULT = 100
 SUM_MAX = 1000
 CACHE_TTL_SECONDS = 30.0
-CONTEXT_MESSAGES = 5
+CONTEXT_MESSAGES = 3
+
+_CONTEXT_MARKERS = frozenset((
+    "это", "этом", "этой", "этих", "этот", "эта", "эти",
+    "он", "она", "оно", "они", "его", "ее", "их",
+    "ним", "ней", "них", "нему",
+    "там", "тут", "тогда",
+    "сам", "сама", "сами", "само",
+    "себя", "себе",
+    "такой", "такая", "такие", "таким", "такую",
+))
+
+
+def _needs_context(text: str) -> bool:
+    """Сообщение понятное только с историей: содержит анафору («это», «он», «а ты сам?»)."""
+    lowered = text.lower().replace("ё", "е")
+    words = set(re.findall(r"[а-яa-z]+", lowered))
+    return bool(words & _CONTEXT_MARKERS)
 
 RESPONSE_CACHE = ResponseCache(CACHE_TTL_SECONDS)
 
@@ -660,7 +678,7 @@ async def on_plain_text(
     me_username: str,
     queued_at: float | None = None,
 ) -> None:
-    """Свободный текст: пишем в БД; в историю — если не распознано действие. Отвечаем в личке, в группе — по упоминанию или на ответ. В группе модели даётся история чата (CONTEXT_MESSAGES) как контекст."""
+    """Свободный текст: пишем в БД; в историю — если не распознано действие. Отвечаем в личке, в группе — по упоминанию или на ответ. История инъектируется в промпт (и в личке, и в группе) только если сообщение непонятно без контекста (анафоры): самодостаточные вопросы уходят модели без истории, чтобы она не примешивала её к ответу."""
     text = message.text or ""
     wants_summary, wants_wisdom, wants_remember = detect_intents(text)
     has_intents = wants_summary or wants_wisdom or wants_remember
@@ -681,7 +699,7 @@ async def on_plain_text(
         return
     author = message.from_user
     author_id = author.id if author is not None else None
-    reflect = wants_reflection(text) or get_level(author_id) == "глубокий"
+    reflect = wants_reflection(text)
     base_prompt = REFLECT_SYSTEM if reflect else ANSWER_SYSTEM
     system_prompt, temperature = apply_wisdom(author_id, base_prompt)
     if reflect:
@@ -689,10 +707,14 @@ async def on_plain_text(
     if author_id is not None:
         system_prompt += facts_block(storage.get_user_facts(config.db_path, author_id))
     user_text = text
-    if not is_private:
+    if _needs_context(text):
         context = history_text(message.chat.id, CONTEXT_MESSAGES)
         if context:
-            user_text = f"Сообщения в чате:\n{context}\n\nОтветь на последнее сообщение по делу."
+            user_text = (
+                f"Предыдущие сообщения в чате:\n{context}\n\n"
+                "Ответь на последнее сообщение; предыдущие сообщения "
+                "используй только чтобы понять его смысл."
+            )
     await ask_llm(
         message, llm, config, system_prompt, user_text, queued_at=queued_at, temperature=temperature
     )

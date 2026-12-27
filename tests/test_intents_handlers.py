@@ -198,7 +198,34 @@ class PlainTextIntentsTest(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["text"], "стань мудрее")
 
-    def test_group_answer_gets_light_context(self):
+    def test_needs_context_detects_anaphora(self):
+        self.assertTrue(handlers._needs_context("а ты сам?"))
+        self.assertTrue(handlers._needs_context("а сколько это стоит?"))
+        self.assertTrue(handlers._needs_context("он там был?"))
+        self.assertFalse(handlers._needs_context("придумай стишок про Леху"))
+        self.assertFalse(handlers._needs_context("😍"))
+        self.assertFalse(handlers._needs_context("дай совет"))
+        self.assertFalse(handlers._needs_context("сообщение в окно"))
+
+    def test_group_self_contained_answer_has_no_context(self):
+        history.CHAT_HISTORY[1] = deque(
+            [
+                "очень старое сообщение",
+                "старое 2",
+                "Василий: пиво?",
+                "Александр В: да",
+                "ещё старое",
+            ],
+            maxlen=history.HISTORY_LIMIT,
+        )
+        message = IntentMessage("@orakul_bot придумай стишок", chat_type="supergroup")
+        llm = FakeLLM(answer="ответ")
+        asyncio.run(on_plain_text(message, llm, self.config, me_id=7, me_username="orakul_bot"))
+        content = llm.last_user_content
+        self.assertEqual(content, "@orakul_bot придумай стишок")
+        self.assertNotIn("Василий", content)
+
+    def test_group_anaphoric_answer_gets_context(self):
         history.CHAT_HISTORY[1] = deque(
             [
                 "очень старое сообщение",
@@ -213,19 +240,31 @@ class PlainTextIntentsTest(unittest.TestCase):
         llm = FakeLLM(answer="ответ")
         asyncio.run(on_plain_text(message, llm, self.config, me_id=7, me_username="orakul_bot"))
         content = llm.last_user_content
-        self.assertIn("Василий: пиво?", content)
         self.assertIn("Александр В: да", content)
+        self.assertIn("ещё старое", content)
         self.assertIn("@orakul_bot а ты сам?", content)
         self.assertIn("Ответь на последнее сообщение", content)
-        self.assertNotIn("фон", content.lower())
         self.assertNotIn("очень старое сообщение", content)
 
-    def test_private_answer_has_no_context(self):
+    def test_private_self_contained_answer_has_no_context(self):
         history.CHAT_HISTORY[1] = deque(["старое сообщение"], maxlen=history.HISTORY_LIMIT)
         message = IntentMessage("привет")
         llm = FakeLLM(answer="ответ")
         asyncio.run(on_plain_text(message, llm, self.config, me_id=7, me_username="orakul_bot"))
         self.assertEqual(llm.last_user_content, "привет")
+
+    def test_private_anaphoric_answer_gets_context(self):
+        history.CHAT_HISTORY[1] = deque(
+            ["кофе стоит 200", "а норм"],
+            maxlen=history.HISTORY_LIMIT,
+        )
+        message = IntentMessage("а сколько это стоит?")
+        llm = FakeLLM(answer="ответ")
+        asyncio.run(on_plain_text(message, llm, self.config, me_id=7, me_username="orakul_bot"))
+        content = llm.last_user_content
+        self.assertIn("кофе стоит 200", content)
+        self.assertIn("а сколько это стоит?", content)
+        self.assertIn("Ответь на последнее сообщение", content)
 
     def test_remember_intent_saves_fact_without_llm(self):
         message = IntentMessage("запомни, что я не люблю понедельники")
@@ -469,12 +508,14 @@ class ReflectionTest(unittest.TestCase):
         default_temp = wisdom.WISDOM_LEVELS[wisdom.DEFAULT_LEVEL]["temperature"]
         self.assertEqual(llm.last_temperature, default_temp)
 
-    def test_deep_level_always_reflects(self):
+    def test_deep_level_does_not_force_reflection(self):
         wisdom.set_level(42, "глубокий")
         message = IntentMessage("как дела")
         llm = FakeLLM(answer="ответ")
         asyncio.run(on_plain_text(message, llm, self.config, me_id=7, me_username="orakul_bot"))
-        self.assertIn("Размышляю", llm.last_system_content)
+        self.assertNotIn("Размышляю", llm.last_system_content)
+        level = wisdom.WISDOM_LEVELS["глубокий"]
+        self.assertIn(level["tone"], llm.last_system_content)
 
     def test_reflection_injects_facts(self):
         storage.add_user_fact(self.db, user_id=42, fact="любит кофе")
