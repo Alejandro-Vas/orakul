@@ -57,6 +57,10 @@ class AnswerSystemTest(unittest.TestCase):
         self.assertIn("догадки", EXTRACT_FACTS_SYSTEM)
         self.assertIn("пусто", EXTRACT_FACTS_SYSTEM)
 
+    def test_extract_facts_system_binds_facts_to_author(self):
+        self.assertIn("автору сообщений", EXTRACT_FACTS_SYSTEM)
+        self.assertIn("генерации имён", EXTRACT_FACTS_SYSTEM)
+
     def test_answer_system_carries_today_date(self):
         prompt = answer_system("x")
         self.assertIn("Сегодня:", prompt)
