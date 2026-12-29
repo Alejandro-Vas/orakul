@@ -877,7 +877,7 @@ def games_keyboard() -> InlineKeyboardMarkup:
 
 @router.message(Command("games", "игры"))
 async def on_games(message: Message, config: Config) -> None:
-    """Команда /games: меню игр — угадайка, roast и баттл."""
+    """Команда /games: меню игр — угадайка и roast."""
     log_message_event(message, config, "in", message.text or "")
     await message.answer("🎮 Игры Оракула. Выбирай:", reply_markup=games_keyboard())
 
