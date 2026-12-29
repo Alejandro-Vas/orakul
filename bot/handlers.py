@@ -997,6 +997,7 @@ async def _duel_argument(
                 {"role": "user", "content": f"Тема баттла: {topic}"},
             ],
             temperature=0.8,
+            max_tokens=280,
         )
     except LLMError:
         return None
@@ -1028,10 +1029,16 @@ def duel_vote_keyboard() -> InlineKeyboardMarkup:
 async def on_duel_start(
     callback: CallbackQuery, llm: LLMClient, config: Config
 ) -> None:
-    """Кнопка баттла: две разные персоны спорят на случайную тему, зрители голосуют."""
+    """Кнопка баттла: две разные персоны спорят на случайную тему, зрители голосуют.
+    Пока реплики готовятся, сообщение с кнопкой редактируется по шагам —
+    ожидание видно; повторный запуск баттла в том же чате отсекается."""
     message = callback.message
     if message is None:
         await callback.answer()
+        return
+    running = ACTIVE_GAMES.get(message.chat.id)
+    if isinstance(running, ActiveDuel) and not running.argument_a:
+        await callback.answer("Баттл уже на арене — реплики готовятся, жди")
         return
     persona_a, persona_b = random.sample(DUEL_PERSONAS, 2)
     duel = ActiveDuel(topic=random.choice(DUEL_TOPICS), persona_a=persona_a, persona_b=persona_b)
@@ -1044,13 +1051,25 @@ async def on_duel_start(
     except TelegramAPIError:
         pass
     duel.argument_a = await _duel_argument(llm, duel.persona_a, duel.topic)
-    if duel.argument_a is not None:
-        duel.argument_b = await _duel_argument(llm, duel.persona_b, duel.topic)
-    if duel.argument_a is None or duel.argument_b is None:
+    if duel.argument_a is None:
         ACTIVE_GAMES.pop(message.chat.id, None)
-        await send_long(message, "⚡ Модель не вытянула баттл — звёзды были занятые.")
+        await _edit_final(message, message, "⚡ Модель не вытянула баттл — звёзды были занятые.")
         return
-    await _answer_chunk(
+    try:
+        await message.edit_text(
+            f"⚔️ Баттл: «{duel.topic}»\n\n"
+            f"🎭 {duel.persona_a[0]}: {duel.argument_a}\n\n"
+            f"⏳ {duel.persona_b[0]} готовит ответ…"
+        )
+    except TelegramAPIError:
+        pass
+    duel.argument_b = await _duel_argument(llm, duel.persona_b, duel.topic)
+    if duel.argument_b is None:
+        ACTIVE_GAMES.pop(message.chat.id, None)
+        await _edit_final(message, message, "⚡ Вторая персона сорвалась с арены — баттл не состоялся.")
+        return
+    await _edit_final(
+        message,
         message,
         f"{_duel_message_text(duel)}\n\nКто убедительнее?",
         reply_markup=duel_vote_keyboard(),

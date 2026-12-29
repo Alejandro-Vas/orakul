@@ -362,7 +362,7 @@ class DuelTest(unittest.TestCase):
         self.assertNotEqual(duel.persona_a, duel.persona_b)
         self.assertIn(duel.topic, DUEL_TOPICS)
         self.assertEqual(llm.calls, 2)
-        battle = callback.message.answers[0]
+        battle = callback.message.edited
         self.assertIn("Баттл", battle)
         self.assertIn(duel.persona_a[0], battle)
         self.assertIn(duel.persona_b[0], battle)
@@ -373,11 +373,28 @@ class DuelTest(unittest.TestCase):
         ]
         self.assertEqual(votes, ["vote:a", "vote:b"])
 
+    def test_start_shows_first_argument_while_waiting(self):
+        callback = GameCallback("game:duel")
+        llm = FakeLLM(answer="первая реплика")
+        asyncio.run(on_duel_start(callback, llm, self.config))
+        duel = ACTIVE_GAMES[1]
+        self.assertIn(duel.persona_a[0], callback.message.edited)
+
+    def test_second_press_blocked_while_duel_running(self):
+        ACTIVE_GAMES[1] = ActiveDuel(
+            topic="тема", persona_a=DUEL_PERSONAS[0], persona_b=DUEL_PERSONAS[1]
+        )
+        callback = GameCallback("game:duel")
+        llm = FakeLLM(answer="арг")
+        asyncio.run(on_duel_start(callback, llm, self.config))
+        self.assertIn("уже на арене", callback.answers[0])
+        self.assertEqual(llm.calls, 0)
+
     def test_model_error_sends_fallback(self):
         callback = GameCallback("game:duel")
         llm = FakeLLM(error=LLMError("туманы кончились"))
         asyncio.run(on_duel_start(callback, llm, self.config))
-        self.assertIn("не вытянула", callback.message.answers[0])
+        self.assertIn("не вытянула", callback.message.edited)
         self.assertEqual(len(ACTIVE_GAMES), 0)
 
     def test_vote_awards_persona_point(self):
