@@ -50,6 +50,10 @@ class ParseFactsTest(unittest.TestCase):
         raw = "новый проект\nновый проект\n"
         self.assertEqual(parse_facts(raw, []), ["новый проект"])
 
+    def test_drops_third_person_framing(self):
+        raw = "Автор имеет имя Евгений Березин\nПользователь использует сарказм\nгород — Сочи\n"
+        self.assertEqual(parse_facts(raw, []), ["город — Сочи"])
+
 
 class FactsDbTest(unittest.TestCase):
     def setUp(self):
@@ -188,9 +192,8 @@ class HuntGatesTest(unittest.TestCase):
         storage.set_last_hunt_ts(self.db_path, now - 50)
         self.assertEqual(candidate_user_ids(self.db_path), [2])
 
-    def test_hunt_all_advances_watermark(self):
-        self._add_incoming(1, time.time())
-        config = Config(
+    def _config(self):
+        return Config(
             bot_token=None,
             llm_base_url="http://127.0.0.1:9",
             llm_model="m",
@@ -206,6 +209,9 @@ class HuntGatesTest(unittest.TestCase):
             dashboard_port=1,
         )
 
+    def test_hunt_all_advances_watermark(self):
+        self._add_incoming(1, time.time())
+
         class FakeLLM:
             def __init__(self, **kwargs):
                 pass
@@ -214,9 +220,26 @@ class HuntGatesTest(unittest.TestCase):
                 return "пусто"
 
         with patch("bot.fact_hunter.LLMClient", FakeLLM):
-            results = asyncio.run(hunt_all(config))
+            results = asyncio.run(hunt_all(self._config()))
         self.assertEqual(results, {1: []})
         self.assertIsNotNone(storage.get_last_hunt_ts(self.db_path))
+
+    def test_hunt_all_users_ignores_watermark(self):
+        now = time.time()
+        self._add_incoming(1, now - 3600)
+        storage.set_last_hunt_ts(self.db_path, now)
+        self.assertEqual(candidate_user_ids(self.db_path), [])
+
+        class FakeLLM:
+            def __init__(self, **kwargs):
+                pass
+
+            async def chat(self, **kwargs):
+                return "пусто"
+
+        with patch("bot.fact_hunter.LLMClient", FakeLLM):
+            results = asyncio.run(hunt_all(self._config(), all_users=True))
+        self.assertEqual(results, {1: []})
 
 
 if __name__ == "__main__":

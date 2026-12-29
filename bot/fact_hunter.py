@@ -21,6 +21,7 @@ ACTIVE_USERS_LIMIT = 50
 
 _EMPTY_ANSWERS = frozenset(("пусто", "нет", "none", "nil"))
 _LINE_MARKER_RE = re.compile(r"^\s*(?:[-–—•]|\d+[.)])\s+")
+_THIRD_PERSON_RE = re.compile(r"^(?:автор|пользователь)\b", re.IGNORECASE)
 
 
 def _strip_marker(line: str) -> str:
@@ -45,6 +46,8 @@ def parse_facts(raw: str, known: list[str]) -> list[str]:
     for line in raw.splitlines():
         fact = _strip_marker(line)
         if not fact or fact.lower() in _EMPTY_ANSWERS:
+            continue
+        if _THIRD_PERSON_RE.match(fact):
             continue
         if _is_duplicate(fact, known) or _is_duplicate(fact, result):
             continue
@@ -122,15 +125,23 @@ async def hunt_user(llm: LLMClient, db_path: str, user_id: int) -> list[str]:
     return new_facts
 
 
-async def hunt_all(config: Config) -> dict[int, list[str]]:
-    """Последовательно по юзерам, писавшим с прошлого сбора — слоты не отъедаем пачкой."""
+async def hunt_all(config: Config, all_users: bool = False) -> dict[int, list[str]]:
+    """Последовательно по юзерам — слоты не отъедаем пачкой.
+
+    По умолчанию — только писавшие с прошлого сбора; all_users=True (кнопка
+    дашборда) — все активные юзеры, независимо от прошлых сборов.
+    """
     llm = LLMClient(
         base_url=config.llm_base_url,
         model=config.llm_model,
         timeout=config.llm_timeout,
     )
+    user_ids = (
+        active_user_ids(config.db_path) if all_users
+        else candidate_user_ids(config.db_path)
+    )
     results: dict[int, list[str]] = {}
-    for user_id in candidate_user_ids(config.db_path):
+    for user_id in user_ids:
         results[user_id] = await hunt_user(llm, config.db_path, user_id)
     storage.set_last_hunt_ts(config.db_path, time.time())
     return results

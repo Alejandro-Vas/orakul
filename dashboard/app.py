@@ -70,7 +70,7 @@ def create_app(config: Config) -> FastAPI:
         hunt_state["running"] = True
         hunt_state["error"] = None
         try:
-            results = await hunt_all(config)
+            results = await hunt_all(config, all_users=True)
             hunt_state["processed"] = len(results)
             hunt_state["new_facts"] = sum(len(facts) for facts in results.values())
         except Exception as exc:

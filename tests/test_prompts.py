@@ -52,22 +52,24 @@ class AnswerSystemTest(unittest.TestCase):
         self.assertIn("фрагмент переписки", ASK_SYSTEM)
         self.assertIn("не обсуждали", ASK_SYSTEM)
 
-    def test_extract_facts_system_forbids_behavior_observations(self):
-        self.assertIn("поведенческие наблюдения", EXTRACT_FACTS_SYSTEM)
+    def test_extract_facts_system_forbids_junk(self):
         self.assertIn("догадки", EXTRACT_FACTS_SYSTEM)
+        self.assertIn("сиюминточное", EXTRACT_FACTS_SYSTEM)
+        self.assertIn("обрывки", EXTRACT_FACTS_SYSTEM)
         self.assertIn("пусто", EXTRACT_FACTS_SYSTEM)
 
     def test_extract_facts_system_binds_facts_to_author(self):
         self.assertIn("автору сообщений", EXTRACT_FACTS_SYSTEM)
-        self.assertIn("генерации имён", EXTRACT_FACTS_SYSTEM)
+        self.assertIn("других людях", EXTRACT_FACTS_SYSTEM)
+
+    def test_extract_facts_system_is_summary_format(self):
+        self.assertIn("саммари", EXTRACT_FACTS_SYSTEM)
+        self.assertIn("Не начинай факт со слов «автор»", EXTRACT_FACTS_SYSTEM)
 
     def test_extract_facts_system_allows_broader_facts(self):
         self.assertIn("интересы", EXTRACT_FACTS_SYSTEM)
         self.assertIn("отношения", EXTRACT_FACTS_SYSTEM)
         self.assertIn("планы", EXTRACT_FACTS_SYSTEM)
-
-    def test_extract_facts_system_forbids_junk(self):
-        self.assertIn("обрывок фразы", EXTRACT_FACTS_SYSTEM)
 
     def test_answer_system_carries_today_date(self):
         prompt = answer_system("x")
