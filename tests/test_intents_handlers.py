@@ -211,6 +211,22 @@ class PlainTextIntentsTest(unittest.TestCase):
         self.assertFalse(handlers._needs_context("дай совет"))
         self.assertFalse(handlers._needs_context("сообщение в окно"))
 
+    def test_needs_context_detects_continuation(self):
+        self.assertTrue(handlers._needs_context("А теперь с Евгений Березин"))
+        self.assertTrue(handlers._needs_context("а теперь про пса"))
+        self.assertTrue(handlers._needs_context("ещё раз, но короче"))
+        self.assertTrue(handlers._needs_context("продолжи"))
+        self.assertTrue(handlers._needs_context("продолжим"))
+        self.assertTrue(handlers._needs_context("то же самое, но для Лёши"))
+        self.assertTrue(handlers._needs_context("аналогично"))
+        self.assertTrue(handlers._needs_context("повтори предыдущее"))
+        self.assertTrue(handlers._needs_context("давай ещё"))
+        self.assertTrue(handlers._needs_context("в том же духе"))
+        self.assertTrue(handlers._needs_context("как в прошлый раз"))
+        self.assertTrue(handlers._needs_context("по аналогии"))
+        self.assertTrue(handlers._needs_context("сгенерируй ещё пять"))
+        self.assertFalse(handlers._needs_context("сгенерируй 100 имён со словом Леха"))
+
     def test_group_self_contained_answer_has_no_context(self):
         history.CHAT_HISTORY[1] = deque(
             [

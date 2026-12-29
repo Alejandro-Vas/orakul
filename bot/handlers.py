@@ -37,6 +37,7 @@ SUM_MAX = 1000
 CACHE_TTL_SECONDS = 30.0
 CONTEXT_MESSAGES = 3
 STREAM_EDIT_INTERVAL = 1.5
+CHAT_ACTION_INTERVAL = 4.0
 STREAM_PLACEHOLDER = "🔮 Формулирую ответ…"
 FEEDBACK_RATINGS = ("up", "down")
 
@@ -51,9 +52,24 @@ _CONTEXT_MARKERS = frozenset((
 ))
 
 
+_CONTINUATION_PHRASES = (
+    "а теперь", "и теперь", "теперь",
+    "еще раз", "давай еще", "дай еще", "придумай еще", "сделай еще",
+    "напиши еще", "сгенерируй еще", "и еще",
+    "продолжи", "повтори", "давай дальше",
+    "то же самое", "тоже самое", "то же", "тоже", "так же",
+    "аналогично", "как выше", "как в прошлый раз", "в прошлый раз",
+    "по аналогии", "в том же духе", "в таком же духе",
+    "в том же стиле", "в таком же стиле", "в том же формате",
+)
+
+
 def _needs_context(text: str) -> bool:
-    """Сообщение понятное только с историей: содержит анафору («это», «он», «а ты сам?»)."""
+    """Сообщение понятное только с историей: анафора («это», «он», «а ты сам?»)
+    или продолжение темы («а теперь», «ещё раз», «продолжи»)."""
     lowered = text.lower().replace("ё", "е")
+    if any(phrase in lowered for phrase in _CONTINUATION_PHRASES):
+        return True
     words = set(re.findall(r"[а-яa-z]+", lowered))
     return bool(words & _CONTEXT_MARKERS)
 
@@ -382,6 +398,19 @@ async def _edit_final(
     await _answer_chunk(message, text)
 
 
+async def _keep_typing(message: Message) -> None:
+    """Продлевает индикатор «печатает»: Telegram показывает его ~5 секунд,
+    без повторов он гаснет, пока модель ещё генерирует ответ."""
+    while True:
+        await asyncio.sleep(CHAT_ACTION_INTERVAL)
+        try:
+            await message.bot.send_chat_action(
+                chat_id=message.chat.id, action=ChatAction.TYPING
+            )
+        except TelegramAPIError:
+            pass
+
+
 async def ask_llm(
     message: Message,
     llm: LLMClient,
@@ -397,6 +426,9 @@ async def ask_llm(
     """Дёргает модель и отвечает потоково: первый токен убирает заглушку
     «размышляет», затем создаётся черновик и правится по мере прихода кусков
     (не чаще раза в STREAM_EDIT_INTERVAL — лимиты правок Telegram).
+
+    Пока идёт генерация, индикатор «печатает» продляется фоновой задачей
+    и гаснет только после финальной правки.
 
     duration_ms — чистое время inference; total_ms — от поступления запроса
     (постановки в очередь) до готовности ответа. Возвращает отправленный текст
@@ -419,72 +451,75 @@ async def ask_llm(
             return prefix + cached
 
     await message.bot.send_chat_action(chat_id=message.chat.id, action=ChatAction.TYPING)
-
-    max_chars = config.max_input_chars
-    if len(user_text) > max_chars:
-        user_text = user_text[:max_chars] + "\n…(входной текст обрезан)"
-
-    started = time.monotonic()
-    parts: list[str] = []
-    stream_target: Message | None = None
-    last_edit_at = 0.0
-    stream_error: LLMError | None = None
+    typing_task = asyncio.create_task(_keep_typing(message))
     try:
-        async for delta in llm.chat_stream(
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_text},
-            ],
-            temperature=temperature,
-        ):
-            parts.append(delta)
-            if stream_target is None:
-                await delete_thinking_notice(thinking_notice)
-                stream_target = await message.answer(STREAM_PLACEHOLDER)
-            now = time.monotonic()
-            if now - last_edit_at >= STREAM_EDIT_INTERVAL:
-                last_edit_at = now
-                await _edit_stream_preview(stream_target, "".join(parts))
-    except LLMError as exc:
-        stream_error = exc
+        max_chars = config.max_input_chars
+        if len(user_text) > max_chars:
+            user_text = user_text[:max_chars] + "\n…(входной текст обрезан)"
 
-    if stream_error is not None and not parts:
+        started = time.monotonic()
+        parts: list[str] = []
+        stream_target: Message | None = None
+        last_edit_at = 0.0
+        stream_error: LLMError | None = None
+        try:
+            async for delta in llm.chat_stream(
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_text},
+                ],
+                temperature=temperature,
+            ):
+                parts.append(delta)
+                if stream_target is None:
+                    await delete_thinking_notice(thinking_notice)
+                    stream_target = await message.answer(STREAM_PLACEHOLDER)
+                now = time.monotonic()
+                if now - last_edit_at >= STREAM_EDIT_INTERVAL:
+                    last_edit_at = now
+                    await _edit_stream_preview(stream_target, "".join(parts))
+        except LLMError as exc:
+            stream_error = exc
+
+        if stream_error is not None and not parts:
+            duration_ms = (time.monotonic() - started) * 1000
+            log_message_event(
+                message,
+                config,
+                "out",
+                f"Ошибка модели: {stream_error}",
+                duration_ms=duration_ms,
+                status="error",
+                total_ms=_elapsed_ms(queued_at),
+            )
+            await _answer_chunk(message, f"⚡ Модель не ответила: {stream_error}")
+            return None
+
         duration_ms = (time.monotonic() - started) * 1000
+        cleaned = clean_answer("".join(parts))
+        sent = prefix + cleaned if cleaned else "Модель вернула пустой ответ."
+        if author is not None and parts and cleaned:
+            RESPONSE_CACHE.set(author.id, system_prompt, cache_text, cleaned)
         log_message_event(
             message,
             config,
             "out",
-            f"Ошибка модели: {stream_error}",
+            sent,
             duration_ms=duration_ms,
-            status="error",
+            status="ok",
             total_ms=_elapsed_ms(queued_at),
         )
-        await _answer_chunk(message, f"⚡ Модель не ответила: {stream_error}")
-        return None
-
-    duration_ms = (time.monotonic() - started) * 1000
-    cleaned = clean_answer("".join(parts))
-    sent = prefix + cleaned if cleaned else "Модель вернула пустой ответ."
-    if author is not None and parts and cleaned:
-        RESPONSE_CACHE.set(author.id, system_prompt, cache_text, cleaned)
-    log_message_event(
-        message,
-        config,
-        "out",
-        sent,
-        duration_ms=duration_ms,
-        status="ok",
-        total_ms=_elapsed_ms(queued_at),
-    )
-    if stream_target is not None:
-        markup = feedback_keyboard(stream_target.message_id) if feedback else None
-        chunks = split_for_telegram(sent)
-        await _edit_final(message, stream_target, chunks[0], markup)
-        for chunk in chunks[1:]:
-            await _answer_chunk(message, chunk)
-    else:
-        await send_long(message, sent)
-    return sent
+        if stream_target is not None:
+            markup = feedback_keyboard(stream_target.message_id) if feedback else None
+            chunks = split_for_telegram(sent)
+            await _edit_final(message, stream_target, chunks[0], markup)
+            for chunk in chunks[1:]:
+                await _answer_chunk(message, chunk)
+        else:
+            await send_long(message, sent)
+        return sent
+    finally:
+        typing_task.cancel()
 
 
 @router.message(CommandStart())

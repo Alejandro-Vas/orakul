@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 from aiogram.exceptions import TelegramRetryAfter
 
+from bot import handlers
 from bot.handlers import RESPONSE_CACHE, STREAM_PLACEHOLDER, _answer_chunk, ask_llm
 from orakul import storage
 from orakul.config import Config
@@ -117,6 +118,15 @@ def make_config(db_path: str) -> Config:
         dashboard_host="127.0.0.1",
         dashboard_port=8090,
     )
+
+
+class CountingBot(FakeBot):
+    def __init__(self):
+        super().__init__()
+        self.typing_count = 0
+
+    async def send_chat_action(self, chat_id, action):
+        self.typing_count += 1
 
 
 class AskLlmTest(unittest.TestCase):
@@ -244,6 +254,47 @@ class AskLlmTest(unittest.TestCase):
             await _answer_chunk(message, "текст")
             self.assertEqual(calls, 2)
             self.assertEqual(message.answers, ["текст"])
+
+        asyncio.run(run())
+
+
+class TypingKeepaliveTest(unittest.TestCase):
+    def test_keep_typing_resends_until_cancelled(self):
+        async def run():
+            message = FakeMessage()
+            message.bot = CountingBot()
+            original_interval = handlers.CHAT_ACTION_INTERVAL
+            handlers.CHAT_ACTION_INTERVAL = 0.05
+            try:
+                task = asyncio.create_task(handlers._keep_typing(message))
+                await asyncio.sleep(0.23)
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+            finally:
+                handlers.CHAT_ACTION_INTERVAL = original_interval
+            self.assertGreaterEqual(message.bot.typing_count, 3)
+
+        asyncio.run(run())
+
+    def test_ask_llm_cancels_keepalive_after_answer(self):
+        async def run():
+            tmp = tempfile.TemporaryDirectory()
+            self.addCleanup(tmp.cleanup)
+            db = str(Path(tmp.name) / "keepalive.db")
+            storage.init_db(db)
+            message = FakeMessage()
+            message.bot = CountingBot()
+            original_interval = handlers.CHAT_ACTION_INTERVAL
+            handlers.CHAT_ACTION_INTERVAL = 0.05
+            try:
+                await ask_llm(
+                    message, FakeLLM(answer="ок"), make_config(db),
+                    ANSWER_SYSTEM, "вопрос",
+                )
+            finally:
+                handlers.CHAT_ACTION_INTERVAL = original_interval
+            self.assertLess(message.bot.typing_count, 5)
 
         asyncio.run(run())
 
