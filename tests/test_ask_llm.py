@@ -260,6 +260,34 @@ class AskLlmTest(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_draft_flood_degrades_to_full_answer(self):
+        async def run():
+            tmp = tempfile.TemporaryDirectory()
+            self.addCleanup(tmp.cleanup)
+            db = str(Path(tmp.name) / "draft_flood.db")
+            storage.init_db(db)
+            RESPONSE_CACHE.clear()
+            message = FakeMessage()
+            calls = 0
+            original = message.answer
+
+            async def flaky(text, reply_markup=None):
+                nonlocal calls
+                calls += 1
+                if calls == 1:
+                    raise TelegramRetryAfter(SimpleNamespace(), "flood", 0)
+                await original(text, reply_markup)
+
+            message.answer = flaky
+            llm = FakeLLM(answer="финальный текст")
+            sent = await ask_llm(
+                message, llm, make_config(db), ANSWER_SYSTEM, "вопрос"
+            )
+            self.assertEqual(sent, "финальный текст")
+            self.assertEqual(message.answers, ["финальный текст"])
+
+        asyncio.run(run())
+
 
 class TypingKeepaliveTest(unittest.TestCase):
     def test_keep_typing_resends_until_cancelled(self):

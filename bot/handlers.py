@@ -1,5 +1,6 @@
 """Хендлеры: команды и ответы на сообщения."""
 import asyncio
+import logging
 import random
 import re
 import time
@@ -29,6 +30,8 @@ from orakul import storage
 from orakul.config import Config
 from orakul.llm import LLMClient, LLMError
 from orakul.prompts import ASK_SYSTEM, PREDICT_SYSTEM, REFLECT_SYSTEM, SUMMARY_SYSTEM, answer_system
+
+logger = logging.getLogger(__name__)
 
 router = Router()
 
@@ -305,7 +308,7 @@ async def _answer_chunk(
         except TelegramRetryAfter as exc:
             if attempt == attempts - 1:
                 raise
-            await asyncio.sleep(min(exc.retry_after, 10))
+            await asyncio.sleep(min(exc.retry_after, 30))
 
 
 async def send_long(message: Message, text: str) -> None:
@@ -394,7 +397,7 @@ async def _edit_final(
         except TelegramRetryAfter as exc:
             if attempt == 2:
                 break
-            await asyncio.sleep(min(exc.retry_after, 10))
+            await asyncio.sleep(min(exc.retry_after, 30))
         except TelegramAPIError:
             break
     try:
@@ -435,6 +438,8 @@ async def ask_llm(
 
     Индикатор «печатает» продляется фоновой задачей и гаснет на первом токене:
     дальше ход генерации виден в черновике, параллельный индикатор только мешает.
+    Исключение — лимиты Telegram на создание черновика (429): индикатор продолжает
+    гореть до готового ответа, который уходит одним сообщением без стриминга.
 
     duration_ms — чистое время inference; total_ms — от поступления запроса
     (постановки в очередь) до готовности ответа. Возвращает отправленный текст
@@ -466,6 +471,7 @@ async def ask_llm(
         started = time.monotonic()
         parts: list[str] = []
         stream_target: Message | None = None
+        draft_failed = False
         last_edit_at = 0.0
         stream_error: LLMError | None = None
         try:
@@ -477,12 +483,19 @@ async def ask_llm(
                 temperature=temperature,
             ):
                 parts.append(delta)
-                if stream_target is None:
+                if stream_target is None and not draft_failed:
                     await delete_thinking_notice(thinking_notice)
-                    stream_target = await message.answer(STREAM_PLACEHOLDER)
-                    typing_task.cancel()
+                    try:
+                        stream_target = await message.answer(STREAM_PLACEHOLDER)
+                    except TelegramAPIError:
+                        draft_failed = True
+                        logger.warning(
+                            "Черновик не создан (лимиты Telegram) — ответ уйдёт целиком после генерации"
+                        )
+                    else:
+                        typing_task.cancel()
                 now = time.monotonic()
-                if now - last_edit_at >= STREAM_EDIT_INTERVAL:
+                if stream_target is not None and now - last_edit_at >= STREAM_EDIT_INTERVAL:
                     last_edit_at = now
                     await _edit_stream_preview(stream_target, "".join(parts))
         except LLMError as exc:
