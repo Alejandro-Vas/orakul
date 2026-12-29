@@ -57,6 +57,12 @@
             <tbody id="users"></tbody>
           </table>
         </div>
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Память (RAM)</h2>
+          </div>
+          <div id="ramchart"></div>
+        </div>
       </div>
     </section>
   </main>
@@ -64,6 +70,7 @@
     const cardsEl = document.getElementById("cards");
     const chartEl = document.getElementById("chart");
     const lchartEl = document.getElementById("lchart");
+    const ramchartEl = document.getElementById("ramchart");
     const latencyEl = document.getElementById("latency");
     const usersEl = document.getElementById("users");
     const mupdatedEl = document.getElementById("mupdated");
@@ -216,6 +223,55 @@
         '" width="100%" role="img">' + svg + "</svg>";
     }
 
+    function renderRamChart(timeline) {
+      const values = timeline.filter(function (t) { return t.used_mb != null; });
+      if (values.length === 0) {
+        ramchartEl.innerHTML = '<div class="muted">Данных о памяти пока нет.</div>';
+        return;
+      }
+      const width = CHART_WIDTH, height = CHART_HEIGHT;
+      const padL = PAD_L, padR = PAD_R, padT = PAD_T, padB = PAD_B;
+      const plotW = width - padL - padR, plotH = height - padT - padB;
+      const labelStride = Math.max(1, Math.ceil(timeline.length / 8));
+      const maxValue = Math.max(1, ...values.map(function (t) { return t.used_mb; }));
+      const baseY = padT + plotH;
+      const xAt = function (i) {
+        return timeline.length > 1 ? padL + i * (plotW / (timeline.length - 1)) : padL + plotW / 2;
+      };
+      const yAt = function (mb) { return baseY - (mb / maxValue) * plotH; };
+      let svg = "";
+      [0, 0.5, 1].forEach(function (frac) {
+        const y = baseY - frac * plotH;
+        svg += '<line x1="' + padL + '" y1="' + y + '" x2="' + (width - padR) +
+          '" y2="' + y + '" stroke="#21262d" stroke-width="1"/>';
+        svg += '<text x="' + (padL - 6) + '" y="' + (y + 3) +
+          '" fill="#8b949e" font-size="10" text-anchor="end">' +
+          fmtMb(Math.round(maxValue * frac)) + "</text>";
+      });
+      const points = timeline.map(function (t, i) {
+        return t.used_mb == null ? null : xAt(i) + "," + yAt(t.used_mb);
+      }).filter(Boolean);
+      svg += '<polyline points="' + points.join(" ") +
+        '" fill="none" stroke="#3fb950" stroke-width="2"/>';
+      timeline.forEach(function (t, i) {
+        if (t.used_mb == null) return;
+        const percent = t.total_mb
+          ? Math.round((t.used_mb / t.total_mb) * 100) + "%"
+          : "";
+        svg += '<circle cx="' + xAt(i) + '" cy="' + yAt(t.used_mb) +
+          '" r="3" fill="#3fb950"><title>' + esc(t.label) +
+          " — RAM: " + fmtMb(t.used_mb) + (percent ? " (" + percent + ")" : "") +
+          "</title></circle>";
+        if (i % labelStride === 0) {
+          svg += '<text x="' + xAt(i) + '" y="' + (height - 8) +
+            '" fill="#8b949e" font-size="10" text-anchor="middle">' +
+            esc(t.label) + "</text>";
+        }
+      });
+      ramchartEl.innerHTML = '<svg viewBox="0 0 ' + width + " " + height +
+        '" width="100%" role="img">' + svg + "</svg>";
+    }
+
     function latencyBlock(title, stats) {
       if (stats.count === 0) {
         return '<div class="lat-sub">' + esc(title) + "</div>" +
@@ -256,6 +312,7 @@
         renderCards(data.totals, data.latency, data.e2e, data.ram);
         renderChart(data.timeline);
         renderLatencyChart(data.latency_timeline);
+        renderRamChart(data.ram_timeline || []);
         renderLatency(data.latency, data.e2e);
         renderUsers(data.top_users);
         mupdatedEl.textContent = "обновлено " + new Date().toLocaleTimeString("ru-RU");

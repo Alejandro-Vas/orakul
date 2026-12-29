@@ -1,6 +1,7 @@
 """FastAPI-приложение дашборда: страницы, API логов, сессии."""
 import asyncio
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
@@ -70,8 +71,27 @@ def read_ram_usage(meminfo_path: str = "/proc/meminfo") -> dict | None:
     }
 
 
+async def _ram_sampler(config: Config, interval_seconds: float = 60.0) -> None:
+    """Фоновая проба загрузки RAM раз в interval_seconds."""
+    while True:
+        usage = read_ram_usage()
+        if usage:
+            storage.record_ram_sample(config.db_path, usage["used_mb"], usage["total_mb"])
+        await asyncio.sleep(interval_seconds)
+
+
 def create_app(config: Config) -> FastAPI:
-    app = FastAPI(title="Orakul Dashboard", docs_url=None, redoc_url=None)
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        sampler_task = asyncio.create_task(_ram_sampler(config))
+        try:
+            yield
+        finally:
+            sampler_task.cancel()
+
+    app = FastAPI(
+        title="Orakul Dashboard", docs_url=None, redoc_url=None, lifespan=lifespan
+    )
     app.add_middleware(
         SessionMiddleware,
         secret_key=config.dashboard_secret,

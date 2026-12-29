@@ -439,6 +439,7 @@ class RamUsageTest(unittest.TestCase):
             res = client.get("/api/metrics")
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json()["ram"]["used_percent"], 50.0)
+        self.assertIn("ram_timeline", res.json())
 
 
 if __name__ == "__main__":

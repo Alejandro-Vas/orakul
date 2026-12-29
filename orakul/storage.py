@@ -300,6 +300,7 @@ def get_metrics(db_path: str, *, minutes: int = 1440) -> dict:
         latency = _latency_stats(conn, since, "duration_ms")
         e2e = _latency_stats(conn, since, "total_ms")
         latency_timeline = _latency_timeline(conn, since, bucket_seconds)
+        ram_timeline = _ram_timeline(conn, since, bucket_seconds)
         top_users = _top_users(conn, since)
     finally:
         conn.close()
@@ -311,6 +312,7 @@ def get_metrics(db_path: str, *, minutes: int = 1440) -> dict:
         "latency": latency,
         "e2e": e2e,
         "latency_timeline": latency_timeline,
+        "ram_timeline": ram_timeline,
         "top_users": top_users,
     }
 
@@ -424,6 +426,57 @@ def _latency_timeline(
                 "e2e_avg_ms": round(row["e2e_avg_ms"], 1)
                 if row is not None and row["e2e_avg_ms"] is not None
                 else None,
+            }
+        )
+        bucket += bucket_seconds
+    return timeline
+
+
+RAM_RETENTION_SECONDS = 8 * 86400
+
+
+def record_ram_sample(db_path: str, used_mb: int, total_mb: int) -> None:
+    """Проба загрузки RAM в system_metrics; старые пробы (>8 суток) удаляются."""
+    conn = connect(db_path)
+    try:
+        conn.execute(
+            "INSERT INTO system_metrics (ts, used_mb, total_mb) VALUES (?, ?, ?)",
+            (time.time(), used_mb, total_mb),
+        )
+        conn.execute(
+            "DELETE FROM system_metrics WHERE ts < ?",
+            (time.time() - RAM_RETENTION_SECONDS,),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _ram_timeline(
+    conn: sqlite3.Connection, since: float, bucket_seconds: int
+) -> list[dict]:
+    """Средняя загрузка RAM по бакетам; сетка общая с _timeline."""
+    rows = conn.execute(
+        "SELECT CAST(ts / ? AS INTEGER) * ? AS bucket, AVG(used_mb) AS used_mb, "
+        "AVG(total_mb) AS total_mb "
+        "FROM system_metrics WHERE ts >= ? GROUP BY bucket ORDER BY bucket",
+        (bucket_seconds, bucket_seconds, since),
+    ).fetchall()
+    by_bucket = {row["bucket"]: row for row in rows}
+
+    date_format = "%d.%m %H:%M" if bucket_seconds >= 3600 else "%H:%M"
+    start_bucket = int(since / bucket_seconds) * bucket_seconds
+    end_bucket = int(time.time() / bucket_seconds) * bucket_seconds
+    timeline = []
+    bucket = start_bucket
+    while bucket <= end_bucket:
+        row = by_bucket.get(bucket)
+        timeline.append(
+            {
+                "bucket": bucket,
+                "label": datetime.fromtimestamp(bucket).strftime(date_format),
+                "used_mb": round(row["used_mb"]) if row else None,
+                "total_mb": round(row["total_mb"]) if row else None,
             }
         )
         bucket += bucket_seconds

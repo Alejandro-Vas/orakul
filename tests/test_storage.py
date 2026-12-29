@@ -617,5 +617,44 @@ class FactsOverviewTest(unittest.TestCase):
         self.assertIsNone(overview[0]["username"])
 
 
+class RamHistoryTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = str(Path(self.tmp.name) / "ram.db")
+        storage.init_db(self.db)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_record_and_timeline(self):
+        storage.record_ram_sample(self.db, 4000, 8000)
+        storage.record_ram_sample(self.db, 5000, 8000)
+        timeline = storage.get_metrics(self.db, minutes=5)["ram_timeline"]
+        self.assertTrue(any(t["used_mb"] is not None for t in timeline))
+        last = [t for t in timeline if t["used_mb"] is not None][-1]
+        self.assertEqual(last["used_mb"], 4500)
+        self.assertEqual(last["total_mb"], 8000)
+
+    def test_empty_timeline_when_no_samples(self):
+        timeline = storage.get_metrics(self.db, minutes=5)["ram_timeline"]
+        self.assertTrue(all(t["used_mb"] is None for t in timeline))
+
+    def test_old_samples_pruned(self):
+        conn = sqlite3.connect(self.db)
+        conn.execute(
+            "INSERT INTO system_metrics (ts, used_mb, total_mb) VALUES (?, ?, ?)",
+            (time.time() - storage.RAM_RETENTION_SECONDS - 100, 100, 8000),
+        )
+        conn.commit()
+        conn.close()
+        storage.record_ram_sample(self.db, 4000, 8000)
+        conn = sqlite3.connect(self.db)
+        try:
+            count = conn.execute("SELECT COUNT(*) FROM system_metrics").fetchone()[0]
+        finally:
+            conn.close()
+        self.assertEqual(count, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
