@@ -11,17 +11,13 @@ from types import SimpleNamespace
 from bot import history
 from bot.games import (
     ACTIVE_GAMES,
-    DUEL_TOPICS,
     WHO_MIN_LINES,
-    ActiveDuel,
     build_who_question,
     parse_author_line,
 )
 from bot.handlers import (
     RESPONSE_CACHE,
     games_keyboard,
-    on_duel_start,
-    on_duel_vote,
     on_games,
     on_roast,
     on_who_start,
@@ -29,8 +25,6 @@ from bot.handlers import (
 )
 from orakul import storage
 from orakul.config import Config
-from orakul.llm import LLMError
-from orakul.prompts import DUEL_PERSONAS
 from tests.test_ask_llm import FakeBot, FakeLLM, FakeStreamMessage
 
 
@@ -186,7 +180,7 @@ class GameScoresStorageTest(unittest.TestCase):
 
     def test_games_are_isolated(self):
         storage.add_game_point(self.db, game="who", key="42")
-        self.assertEqual(storage.add_game_point(self.db, game="duel", key="Кот"), 1)
+        self.assertEqual(storage.add_game_point(self.db, game="roast", key="Кот"), 1)
         self.assertEqual(read_points(self.db, "who", "42"), 1)
 
 
@@ -198,7 +192,7 @@ class GamesMenuTest(unittest.TestCase):
         storage.init_db(self.db)
         self.config = make_config(self.db)
 
-    def test_menu_offers_three_games(self):
+    def test_menu_offers_two_games(self):
         message = GameMessage(text="/games")
         asyncio.run(on_games(message, self.config))
         buttons = [
@@ -206,11 +200,11 @@ class GamesMenuTest(unittest.TestCase):
             for row in message.last_reply_markup.inline_keyboard
             for button in row
         ]
-        self.assertEqual(buttons, ["game:who", "game:roast", "game:duel"])
+        self.assertEqual(buttons, ["game:who", "game:roast"])
 
     def test_keyboard_builds_rows(self):
         markup = games_keyboard()
-        self.assertEqual(len(markup.inline_keyboard), 3)
+        self.assertEqual(len(markup.inline_keyboard), 2)
 
 
 class WhoGameTest(unittest.TestCase):
@@ -337,97 +331,6 @@ class RoastTest(unittest.TestCase):
         llm = FakeLLM(answer="сам себя жгу")
         asyncio.run(on_roast(callback, llm, self.config, me_id=7))
         self.assertIn("я генерал", llm.last_user_content)
-
-
-class DuelTest(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.db = str(Path(self.tmp.name) / "duel.db")
-        storage.init_db(self.db)
-        self.config = make_config(self.db)
-        ACTIVE_GAMES.clear()
-        RESPONSE_CACHE.clear()
-
-    def tearDown(self):
-        ACTIVE_GAMES.clear()
-        RESPONSE_CACHE.clear()
-
-    def test_start_pits_two_personas(self):
-        callback = GameCallback("game:duel")
-        llm = FakeLLM(answer="аргумент")
-        asyncio.run(on_duel_start(callback, llm, self.config))
-        duel = ACTIVE_GAMES[1]
-        self.assertIsInstance(duel, ActiveDuel)
-        self.assertNotEqual(duel.persona_a, duel.persona_b)
-        self.assertIn(duel.topic, DUEL_TOPICS)
-        self.assertEqual(llm.calls, 2)
-        battle = callback.message.edited
-        self.assertIn("Баттл", battle)
-        self.assertIn(duel.persona_a[0], battle)
-        self.assertIn(duel.persona_b[0], battle)
-        votes = [
-            button.callback_data
-            for row in callback.message.last_reply_markup.inline_keyboard
-            for button in row
-        ]
-        self.assertEqual(votes, ["vote:a", "vote:b"])
-
-    def test_start_shows_first_argument_while_waiting(self):
-        callback = GameCallback("game:duel")
-        llm = FakeLLM(answer="первая реплика")
-        asyncio.run(on_duel_start(callback, llm, self.config))
-        duel = ACTIVE_GAMES[1]
-        self.assertIn(duel.persona_a[0], callback.message.edited)
-
-    def test_second_press_blocked_while_duel_running(self):
-        ACTIVE_GAMES[1] = ActiveDuel(
-            topic="тема", persona_a=DUEL_PERSONAS[0], persona_b=DUEL_PERSONAS[1]
-        )
-        callback = GameCallback("game:duel")
-        llm = FakeLLM(answer="арг")
-        asyncio.run(on_duel_start(callback, llm, self.config))
-        self.assertIn("уже на арене", callback.answers[0])
-        self.assertEqual(llm.calls, 0)
-
-    def test_model_error_sends_fallback(self):
-        callback = GameCallback("game:duel")
-        llm = FakeLLM(error=LLMError("туманы кончились"))
-        asyncio.run(on_duel_start(callback, llm, self.config))
-        self.assertIn("не вытянула", callback.message.edited)
-        self.assertEqual(len(ACTIVE_GAMES), 0)
-
-    def test_vote_awards_persona_point(self):
-        start = GameCallback("game:duel")
-        asyncio.run(on_duel_start(start, FakeLLM(answer="арг"), self.config))
-        duel = ACTIVE_GAMES[1]
-        vote_message = start.message
-        callback = GameCallback("vote:a", message=vote_message)
-        asyncio.run(on_duel_vote(callback, self.config))
-        self.assertIn("Народ выбрал", callback.answers[0])
-        self.assertIn("Народная победа", vote_message.edited)
-        self.assertEqual(read_points(self.db, "duel", duel.persona_a[0]), 1)
-
-    def test_vote_once_per_user(self):
-        start = GameCallback("game:duel")
-        asyncio.run(on_duel_start(start, FakeLLM(answer="арг"), self.config))
-        duel = ACTIVE_GAMES[1]
-        asyncio.run(on_duel_vote(GameCallback("vote:a", message=start.message), self.config))
-        second = GameCallback("vote:b", message=start.message, user_id=42)
-        asyncio.run(on_duel_vote(second, self.config))
-        self.assertIn("уже голосовал", second.answers[0])
-        self.assertEqual(read_points(self.db, "duel", duel.persona_a[0]), 1)
-        self.assertEqual(read_points(self.db, "duel", duel.persona_b[0]), 0)
-
-    def test_vote_on_finished_duel_toasts(self):
-        callback = GameCallback("vote:a")
-        asyncio.run(on_duel_vote(callback, self.config))
-        self.assertIn("завершился", callback.answers[0])
-
-    def test_personas_have_names_and_styles(self):
-        for name, style in DUEL_PERSONAS:
-            self.assertTrue(name)
-            self.assertTrue(style)
 
 
 if __name__ == "__main__":

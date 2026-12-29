@@ -9,7 +9,7 @@ Group=orakul
 WorkingDirectory=/opt/orakul
 ExecStart=/opt/orakul/.llama.cpp/build/bin/llama-server \
     -m /opt/orakul/models/Qwen3.5-4B-Q4_K_M.gguf \
-    --host 127.0.0.1 --port 8082 -c 16384 --parallel 4 \
+    --host 127.0.0.1 --port 8082 -c 8000 --parallel 2 \
     --cache-type-k q8_0 --cache-type-v q8_0 --flash-attn on \
     --chat-template-kwargs {\"enable_thinking\":false}
 Restart=on-failure

@@ -1,6 +1,6 @@
-"""Игровая логика /games: угадайка «кто это сказал», темы баттла, активные игры по чатам."""
+"""Игровая логика /games: угадайка «кто это сказал», активные игры по чатам."""
 import random
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from bot.history import CHAT_HISTORY
 
@@ -8,18 +8,7 @@ WHO_SCAN_LIMIT = 500
 WHO_MIN_LINES = 10
 WHO_MAX_OPTIONS = 4
 
-DUEL_TOPICS = (
-    "шаурма — это еда или образ жизни",
-    "кот или барон: кто выше",
-    "понедельник — враг или козёл отпущения",
-    "чесночный хлеб в борще: грех или традиция",
-    "дача — место силы или приговор",
-    "кто прав: тот, кто опоздал, или тот, кто ждёт",
-    "микроволновка — портал в другой мир",
-    "шашлык на углях или на газе: вопрос чести",
-)
-
-ACTIVE_GAMES: dict[int, "WhoQuestion | ActiveDuel"] = {}
+ACTIVE_GAMES: dict[int, "WhoQuestion"] = {}
 
 
 @dataclass
@@ -30,18 +19,6 @@ class WhoQuestion:
     text: str
     options: list[str]
     correct_index: int
-
-
-@dataclass
-class ActiveDuel:
-    """Активный баттл чата: тема, две персоны, их аргументы и уже проголосовавшие."""
-
-    topic: str
-    persona_a: tuple[str, str]
-    persona_b: tuple[str, str]
-    argument_a: str = ""
-    argument_b: str = ""
-    voted: set[int] = field(default_factory=set)
 
 
 def parse_author_line(line: str) -> tuple[str, str] | None:

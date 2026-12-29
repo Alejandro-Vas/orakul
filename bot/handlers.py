@@ -15,13 +15,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 from bot.cache import ResponseCache
 from bot.formatting import clean_answer, split_for_telegram
 from bot.gating import is_bot_mentioned, is_reply_to_bot
-from bot.games import (
-    ACTIVE_GAMES,
-    DUEL_TOPICS,
-    ActiveDuel,
-    WhoQuestion,
-    build_who_question,
-)
+from bot.games import ACTIVE_GAMES, WhoQuestion, build_who_question
 from bot.history import (
     add_to_history,
     author_history,
@@ -44,8 +38,6 @@ from orakul.config import Config
 from orakul.llm import LLMClient, LLMError
 from orakul.prompts import (
     ASK_SYSTEM,
-    DUEL_PERSONAS,
-    DUEL_SYSTEM,
     PREDICT_SYSTEM,
     REFLECT_SYSTEM,
     ROAST_SYSTEM,
@@ -116,7 +108,7 @@ HELP_TEXT = (
     "— 🔮 /predict — ироничный прогноз на день;\n"
     "— 🤔 /think <вопрос> — размышлю вслух и отвечу по сути;\n"
     "— 🔎 /ask <вопрос> — отвечу по истории этого чата;\n"
-    "— 🎮 /games — игры: «кто это сказал?», roast и баттл Оракулов;\n"
+    "— 🎮 /games — игры: «кто это сказал?» и roast;\n"
     "— 💬 в личке просто напиши вопрос — отвечу по делу.\n\n"
     "👥 В группе коплю историю; отвечаю, если меня упомянули или ответили на моё сообщение."
 )
@@ -879,7 +871,6 @@ def games_keyboard() -> InlineKeyboardMarkup:
     rows = [
         [InlineKeyboardButton(text="🕵️ Кто это сказал?", callback_data="game:who")],
         [InlineKeyboardButton(text="🔥 RoastMe", callback_data="game:roast")],
-        [InlineKeyboardButton(text="⚔️ Баттл Оракулов", callback_data="game:duel")],
     ]
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -983,127 +974,6 @@ async def on_roast(
         else f"Сообщения жертвы:\n{material}",
         temperature=0.8,
     )
-
-
-async def _duel_argument(
-    llm: LLMClient, persona: tuple[str, str], topic: str
-) -> str | None:
-    """Реплика персоны в баттле: чистый инференс без стриминга; None при ошибке модели."""
-    name, style = persona
-    try:
-        raw = await llm.chat(
-            messages=[
-                {"role": "system", "content": DUEL_SYSTEM.format(persona=f"{name}. {style}")},
-                {"role": "user", "content": f"Тема баттла: {topic}"},
-            ],
-            temperature=0.8,
-            max_tokens=280,
-        )
-    except LLMError:
-        return None
-    return clean_answer(raw)
-
-
-def _duel_message_text(duel: ActiveDuel) -> str:
-    """Полный текст баттла: тема и аргументы обеих персон."""
-    return (
-        f"⚔️ Баттл: «{duel.topic}»\n\n"
-        f"🎭 {duel.persona_a[0]}: {duel.argument_a}\n\n"
-        f"🎭 {duel.persona_b[0]}: {duel.argument_b}"
-    )
-
-
-def duel_vote_keyboard() -> InlineKeyboardMarkup:
-    """Кнопки голосования баттла: за каждую персону своя."""
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(text="⚔️ Левая", callback_data="vote:a"),
-                InlineKeyboardButton(text="⚔️ Правая", callback_data="vote:b"),
-            ]
-        ]
-    )
-
-
-@router.callback_query(F.data == "game:duel")
-async def on_duel_start(
-    callback: CallbackQuery, llm: LLMClient, config: Config
-) -> None:
-    """Кнопка баттла: две разные персоны спорят на случайную тему, зрители голосуют.
-    Пока реплики готовятся, сообщение с кнопкой редактируется по шагам —
-    ожидание видно; повторный запуск баттла в том же чате отсекается."""
-    message = callback.message
-    if message is None:
-        await callback.answer()
-        return
-    running = ACTIVE_GAMES.get(message.chat.id)
-    if isinstance(running, ActiveDuel) and not running.argument_a:
-        await callback.answer("Баттл уже на арене — реплики готовятся, жди")
-        return
-    persona_a, persona_b = random.sample(DUEL_PERSONAS, 2)
-    duel = ActiveDuel(topic=random.choice(DUEL_TOPICS), persona_a=persona_a, persona_b=persona_b)
-    ACTIVE_GAMES[message.chat.id] = duel
-    await callback.answer("Персоны заклинаются…")
-    try:
-        await message.edit_text(
-            f"⚔️ Баттл на тему: «{duel.topic}». Персоны выходят на арену…"
-        )
-    except TelegramAPIError:
-        pass
-    duel.argument_a = await _duel_argument(llm, duel.persona_a, duel.topic)
-    if duel.argument_a is None:
-        ACTIVE_GAMES.pop(message.chat.id, None)
-        await _edit_final(message, message, "⚡ Модель не вытянула баттл — звёзды были занятые.")
-        return
-    try:
-        await message.edit_text(
-            f"⚔️ Баттл: «{duel.topic}»\n\n"
-            f"🎭 {duel.persona_a[0]}: {duel.argument_a}\n\n"
-            f"⏳ {duel.persona_b[0]} готовит ответ…"
-        )
-    except TelegramAPIError:
-        pass
-    duel.argument_b = await _duel_argument(llm, duel.persona_b, duel.topic)
-    if duel.argument_b is None:
-        ACTIVE_GAMES.pop(message.chat.id, None)
-        await _edit_final(message, message, "⚡ Вторая персона сорвалась с арены — баттл не состоялся.")
-        return
-    await _edit_final(
-        message,
-        message,
-        f"{_duel_message_text(duel)}\n\nКто убедительнее?",
-        reply_markup=duel_vote_keyboard(),
-    )
-
-
-@router.callback_query(F.data.startswith("vote:"))
-async def on_duel_vote(callback: CallbackQuery, config: Config) -> None:
-    """Голос за персону в баттле: один голос на юзера, победы персон копятся в зачётке."""
-    message = callback.message
-    author = callback.from_user
-    duel = ACTIVE_GAMES.get(message.chat.id) if message is not None else None
-    if not isinstance(duel, ActiveDuel) or author is None or message is None:
-        await callback.answer("Баттл уже завершился — вызови /games заново")
-        return
-    side = (callback.data or "").partition(":")[2]
-    if side not in ("a", "b"):
-        await callback.answer()
-        return
-    if author.id in duel.voted:
-        await callback.answer("Ты уже голосовал в этом баттле")
-        return
-    duel.voted.add(author.id)
-    winner = duel.persona_a if side == "a" else duel.persona_b
-    total = storage.add_game_point(config.db_path, game="duel", key=winner[0])
-    await callback.answer(f"Народ выбрал: {winner[0]}")
-    try:
-        await message.edit_text(
-            f"{_duel_message_text(duel)}\n\n🏆 Народная победа: {winner[0]} "
-            f"(побед в зачётке: {total}).",
-            reply_markup=None,
-        )
-    except TelegramAPIError:
-        pass
 
 
 @router.message(F.text & ~F.text.startswith("/"))

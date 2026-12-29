@@ -61,7 +61,7 @@ async def main() -> None:
             BotCommand(command="predict", description="предсказание на день (или /предсказание)"),
             BotCommand(command="think", description="размышления вслух (или /подумай)"),
             BotCommand(command="ask", description="ответ по истории чата (или /спроси)"),
-            BotCommand(command="games", description="игры: угадайка, roast, баттл (или /игры)"),
+            BotCommand(command="games", description="игры: угадайка и roast (или /игры)"),
             BotCommand(command="help", description="помощь"),
         ]
     )
