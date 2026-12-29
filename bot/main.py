@@ -60,6 +60,7 @@ async def main() -> None:
             BotCommand(command="forget", description="стереть память о тебе (или /забыть)"),
             BotCommand(command="predict", description="предсказание на день (или /предсказание)"),
             BotCommand(command="think", description="размышления вслух (или /подумай)"),
+            BotCommand(command="ask", description="ответ по истории чата (или /спроси)"),
             BotCommand(command="help", description="помощь"),
         ]
     )
