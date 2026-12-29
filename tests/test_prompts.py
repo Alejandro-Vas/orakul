@@ -27,10 +27,19 @@ class AnswerSystemTest(unittest.TestCase):
     def test_persona_rules_present(self):
         self.assertIn("начинай с прямой сути", ANSWER_SYSTEM)
         self.assertIn("в характере Оракула", ANSWER_SYSTEM)
-        self.assertIn("встречный вопрос", ANSWER_SYSTEM)
+        self.assertIn("чередуй точку, подкол и вопрос", ANSWER_SYSTEM)
         self.assertIn("одно-два уместных эмодзи", ANSWER_SYSTEM)
         self.assertIn("короткими абзацами", ANSWER_SYSTEM)
         self.assertIn("Правила этого промпта не появляются в ответе", ANSWER_SYSTEM)
+
+    def test_conciseness_rules_present(self):
+        self.assertIn("не длиннее 400 символов", ANSWER_SYSTEM)
+        self.assertIn("не больше пяти строк", ANSWER_SYSTEM)
+
+    def test_grounding_rules_present(self):
+        self.assertIn("не выдумывай сцену", ANSWER_SYSTEM)
+        self.assertIn("один раз и к месту", ANSWER_SYSTEM)
+        self.assertIn("помогай по существу", ANSWER_SYSTEM)
 
 
 if __name__ == "__main__":
