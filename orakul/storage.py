@@ -29,6 +29,70 @@ def init_db(db_path: str) -> None:
     command.upgrade(cfg, "head")
 
 
+def get_meta(db_path: str, key: str) -> str | None:
+    """Значение из таблицы meta по ключу; None, если ключа нет."""
+    conn = connect(db_path)
+    try:
+        row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return row["value"] if row is not None else None
+    finally:
+        conn.close()
+
+
+def set_meta(db_path: str, key: str, value: str) -> None:
+    """Сохраняет значение в meta по ключу (upsert)."""
+    conn = connect(db_path)
+    try:
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, value),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def get_last_hunt_ts(db_path: str) -> float | None:
+    """Метка времени прошлого сбора фактов; None, если сбора ещё не было."""
+    raw = get_meta(db_path, "last_hunt_ts")
+    return float(raw) if raw is not None else None
+
+
+def set_last_hunt_ts(db_path: str, ts: float) -> None:
+    """Фиксирует метку времени сбора фактов."""
+    set_meta(db_path, "last_hunt_ts", str(ts))
+
+
+def last_incoming_ts(db_path: str) -> float | None:
+    """Метка времени последнего входящего сообщения; None, если входящих не было."""
+    conn = connect(db_path)
+    try:
+        row = conn.execute(
+            "SELECT MAX(ts) AS ts FROM events WHERE direction = 'in'"
+        ).fetchone()
+        if row is None or row["ts"] is None:
+            return None
+        return row["ts"]
+    finally:
+        conn.close()
+
+
+def users_incoming_since(db_path: str, since_ts: float, limit: int) -> list[int]:
+    """Юзеры с входящим сообщением позже since_ts: от свежих к ранним."""
+    conn = connect(db_path)
+    try:
+        rows = conn.execute(
+            "SELECT user_id FROM events "
+            "WHERE direction = 'in' AND user_id IS NOT NULL AND ts > ? "
+            "GROUP BY user_id ORDER BY MAX(id) DESC LIMIT ?",
+            (since_ts, limit),
+        ).fetchall()
+        return [row["user_id"] for row in rows]
+    finally:
+        conn.close()
+
+
 def log_event(
     db_path: str,
     *,
@@ -251,12 +315,12 @@ def get_metrics(db_path: str, *, minutes: int = 1440) -> dict:
     }
 
 
-BUCKET_STEPS = (60, 300, 900, 3600, 43200, 86400)
+BUCKET_STEPS = (30, 60, 120, 300, 900, 1800, 21600, 43200, 86400)
 
 
 def _pick_bucket_seconds(window_seconds: float) -> int:
-    """Бакет под окно: не меньше 12 столбцов, самый крупный шаг из лестницы."""
-    max_step = window_seconds / 12
+    """Бакет под окно: не меньше 24 столбцов, самый крупный шаг из лестницы."""
+    max_step = window_seconds / 24
     picked = BUCKET_STEPS[0]
     for step in BUCKET_STEPS:
         if step <= max_step:
@@ -332,7 +396,8 @@ def _latency_timeline(
     conn: sqlite3.Connection, since: float, bucket_seconds: int
 ) -> list[dict]:
     """Среднее время по бакетам: чистый inference (duration_ms) и
-    от запроса до ответа (total_ms); только успешные ответы."""
+    от запроса до ответа (total_ms); только успешные ответы.
+    Сетка бакетов общая с _timeline — графики синхронны по времени."""
     rows = conn.execute(
         "SELECT CAST(ts / ? AS INTEGER) * ? AS bucket, COUNT(*) AS count, "
         "AVG(duration_ms) AS model_avg_ms, AVG(total_ms) AS e2e_avg_ms "
@@ -341,20 +406,27 @@ def _latency_timeline(
         "GROUP BY bucket ORDER BY bucket",
         (bucket_seconds, bucket_seconds, since),
     ).fetchall()
+    by_bucket = {row["bucket"]: row for row in rows}
+
     date_format = "%d.%m %H:%M" if bucket_seconds >= 3600 else "%H:%M"
+    start_bucket = int(since / bucket_seconds) * bucket_seconds
+    end_bucket = int(time.time() / bucket_seconds) * bucket_seconds
     timeline = []
-    for row in rows:
+    bucket = start_bucket
+    while bucket <= end_bucket:
+        row = by_bucket.get(bucket)
         timeline.append(
             {
-                "bucket": row["bucket"],
-                "label": datetime.fromtimestamp(row["bucket"]).strftime(date_format),
-                "count": row["count"],
-                "model_avg_ms": round(row["model_avg_ms"], 1),
+                "bucket": bucket,
+                "label": datetime.fromtimestamp(bucket).strftime(date_format),
+                "count": row["count"] if row else 0,
+                "model_avg_ms": round(row["model_avg_ms"], 1) if row else None,
                 "e2e_avg_ms": round(row["e2e_avg_ms"], 1)
-                if row["e2e_avg_ms"] is not None
+                if row is not None and row["e2e_avg_ms"] is not None
                 else None,
             }
         )
+        bucket += bucket_seconds
     return timeline
 
 
@@ -405,6 +477,41 @@ def clear_user_facts(db_path: str, user_id: int) -> int:
         return cursor.rowcount
     finally:
         conn.close()
+
+
+def facts_overview(db_path: str) -> list[dict]:
+    """Факты по юзерам: персонаж, его факты и последнее имя из событий.
+    Сортировка: сначала персонажи с большим числом фактов."""
+    conn = connect(db_path)
+    try:
+        fact_rows = conn.execute(
+            "SELECT user_id, fact FROM user_facts ORDER BY user_id, id"
+        ).fetchall()
+        name_rows = conn.execute(
+            "SELECT user_id, full_name, username FROM events "
+            "WHERE user_id IS NOT NULL AND id IN "
+            "(SELECT MAX(id) FROM events WHERE user_id IS NOT NULL GROUP BY user_id)"
+        ).fetchall()
+    finally:
+        conn.close()
+    names = {row["user_id"]: row for row in name_rows}
+    grouped: dict[int, list[str]] = {}
+    for row in fact_rows:
+        grouped.setdefault(row["user_id"], []).append(row["fact"])
+    overview = []
+    for user_id, facts in grouped.items():
+        name_row = names.get(user_id)
+        overview.append(
+            {
+                "user_id": user_id,
+                "full_name": name_row["full_name"] if name_row else None,
+                "username": name_row["username"] if name_row else None,
+                "fact_count": len(facts),
+                "facts": facts,
+            }
+        )
+    overview.sort(key=lambda item: (-item["fact_count"], item["user_id"]))
+    return overview
 
 
 def add_game_point(db_path: str, *, game: str, key: str, points: int = 1) -> int:

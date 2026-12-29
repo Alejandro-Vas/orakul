@@ -281,22 +281,31 @@ class LatencyTimelineTest(unittest.TestCase):
         self._seed_out(5, 100.0, 500.0)
         self._seed_out(5, 300.0, 700.0)
         timeline = storage.get_metrics(self.db, minutes=15)["latency_timeline"]
-        self.assertEqual(len(timeline), 1)
-        self.assertEqual(timeline[0]["model_avg_ms"], 200.0)
-        self.assertEqual(timeline[0]["e2e_avg_ms"], 600.0)
-        self.assertEqual(timeline[0]["count"], 2)
+        filled = [t for t in timeline if t["count"] > 0]
+        self.assertEqual(len(filled), 1)
+        self.assertEqual(filled[0]["model_avg_ms"], 200.0)
+        self.assertEqual(filled[0]["e2e_avg_ms"], 600.0)
+        self.assertEqual(filled[0]["count"], 2)
+
+    def test_latency_timeline_grid_matches_activity_timeline(self):
+        self._seed_out(5, 100.0, 500.0)
+        metrics = storage.get_metrics(self.db, minutes=15)
+        activity_buckets = [t["bucket"] for t in metrics["timeline"]]
+        latency_buckets = [t["bucket"] for t in metrics["latency_timeline"]]
+        self.assertEqual(latency_buckets, activity_buckets)
 
     def test_latency_timeline_ignores_null_total(self):
         self._seed_out(5, 100.0, None)
         timeline = storage.get_metrics(self.db, minutes=15)["latency_timeline"]
-        self.assertEqual(len(timeline), 1)
-        self.assertEqual(timeline[0]["model_avg_ms"], 100.0)
-        self.assertIsNone(timeline[0]["e2e_avg_ms"])
+        filled = [t for t in timeline if t["count"] > 0]
+        self.assertEqual(len(filled), 1)
+        self.assertEqual(filled[0]["model_avg_ms"], 100.0)
+        self.assertIsNone(filled[0]["e2e_avg_ms"])
 
     def test_latency_timeline_skips_errors(self):
         self._seed_out(5, 100.0, 200.0, status="error")
         metrics = storage.get_metrics(self.db, minutes=15)
-        self.assertEqual(metrics["latency_timeline"], [])
+        self.assertTrue(all(t["count"] == 0 for t in metrics["latency_timeline"]))
         self.assertEqual(metrics["latency"]["count"], 0)
         self.assertEqual(metrics["e2e"]["count"], 0)
 
@@ -346,22 +355,22 @@ class MetricsTest(unittest.TestCase):
 
     def test_timeline_covers_window(self):
         timeline = storage.get_metrics(self.db, minutes=1440)["timeline"]
-        self.assertGreaterEqual(len(timeline), 24)
-        self.assertLessEqual(len(timeline), 25)
+        self.assertGreaterEqual(len(timeline), 48)
+        self.assertLessEqual(len(timeline), 50)
         self.assertIn("label", timeline[-1])
 
     def test_bucket_adapts_to_window(self):
         metrics = storage.get_metrics(self.db, minutes=5)
-        self.assertEqual(metrics["bucket_seconds"], 60)
+        self.assertEqual(metrics["bucket_seconds"], 30)
         metrics = storage.get_metrics(self.db, minutes=15)
-        self.assertEqual(metrics["bucket_seconds"], 60)
-        self.assertGreaterEqual(len(metrics["timeline"]), 15)
+        self.assertEqual(metrics["bucket_seconds"], 30)
+        self.assertGreaterEqual(len(metrics["timeline"]), 30)
         metrics = storage.get_metrics(self.db, minutes=60)
-        self.assertEqual(metrics["bucket_seconds"], 300)
+        self.assertEqual(metrics["bucket_seconds"], 120)
         metrics = storage.get_metrics(self.db, minutes=180)
-        self.assertEqual(metrics["bucket_seconds"], 900)
+        self.assertEqual(metrics["bucket_seconds"], 300)
         metrics = storage.get_metrics(self.db, minutes=10080)
-        self.assertEqual(metrics["bucket_seconds"], 43200)
+        self.assertEqual(metrics["bucket_seconds"], 21600)
 
     def test_totals_respect_window(self):
         conn = storage.connect(self.db)
@@ -532,6 +541,80 @@ class FeedbackTest(unittest.TestCase):
         finally:
             conn.close()
         self.assertEqual(len(row[0]), storage.MAX_TEXT_CHARS)
+
+
+class FactsOverviewTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = str(Path(self.tmp.name) / "facts.db")
+        storage.init_db(self.db)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _log(self, **kwargs):
+        defaults = dict(
+            direction="in",
+            chat_id=1,
+            text="текст",
+            user_id=1,
+            username="user",
+            full_name="User",
+            chat_type="private",
+        )
+        defaults.update(kwargs)
+        storage.log_event(self.db, **defaults)
+
+    def test_meta_roundtrip(self):
+        self.assertIsNone(storage.get_meta(self.db, "k"))
+        storage.set_meta(self.db, "k", "v")
+        self.assertEqual(storage.get_meta(self.db, "k"), "v")
+        storage.set_meta(self.db, "k", "v2")
+        self.assertEqual(storage.get_meta(self.db, "k"), "v2")
+
+    def test_last_hunt_ts_roundtrip(self):
+        self.assertIsNone(storage.get_last_hunt_ts(self.db))
+        storage.set_last_hunt_ts(self.db, 123.5)
+        self.assertEqual(storage.get_last_hunt_ts(self.db), 123.5)
+
+    def test_last_incoming_ignores_out(self):
+        self._log(direction="out")
+        self.assertIsNone(storage.last_incoming_ts(self.db))
+
+    def test_last_incoming_ts_present(self):
+        self._log(direction="in")
+        self.assertGreater(storage.last_incoming_ts(self.db), 0)
+
+    def test_users_incoming_since_filters_by_time(self):
+        self._log(user_id=1)
+        self._log(user_id=2)
+        future = time.time() + 10
+        self.assertEqual(storage.users_incoming_since(self.db, future, 50), [])
+        past = time.time() - 10
+        self.assertEqual(sorted(storage.users_incoming_since(self.db, past, 50)), [1, 2])
+
+    def test_facts_overview_groups_and_names(self):
+        storage.add_user_fact(self.db, user_id=1, fact="город — Сочи")
+        storage.add_user_fact(self.db, user_id=1, fact="работа — фронтенд")
+        storage.add_user_fact(self.db, user_id=2, fact="имя — Алёша")
+        self._log(user_id=1, username="vasin", full_name="Александр В")
+        self._log(user_id=2, username="alyosha", full_name="Алёша П")
+        overview = storage.facts_overview(self.db)
+        self.assertEqual(len(overview), 2)
+        self.assertEqual(overview[0]["user_id"], 1)
+        self.assertEqual(overview[0]["fact_count"], 2)
+        self.assertEqual(overview[0]["full_name"], "Александр В")
+        self.assertEqual(overview[0]["username"], "vasin")
+        self.assertEqual(overview[0]["facts"], ["город — Сочи", "работа — фронтенд"])
+        self.assertEqual(overview[1]["user_id"], 2)
+        self.assertEqual(overview[1]["fact_count"], 1)
+
+    def test_facts_overview_without_events_has_no_name(self):
+        storage.add_user_fact(self.db, user_id=9, fact="факт")
+        overview = storage.facts_overview(self.db)
+        self.assertEqual(len(overview), 1)
+        self.assertIsNone(overview[0]["full_name"])
+        self.assertIsNone(overview[0]["username"])
 
 
 if __name__ == "__main__":

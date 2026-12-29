@@ -113,3 +113,11 @@ tr.out td.txt { color:#c9d1d9; }
 .page-label { color:#8b949e; font-size:12px; }
 #status { padding:10px 16px; color:#8b949e; font-size:12px; }
 .empty { padding:24px 16px; color:#8b949e; }
+.fact-card .panel-head h2 { text-transform:none; letter-spacing:0; font-size:14px; color:#e6edf3; }
+.head-actions { display:flex; align-items:center; gap:10px; }
+.fact-list { margin:0; padding:0 0 0 18px; }
+.fact-list li { padding:5px 0; border-bottom:1px solid #21262d; color:#c9d1d9; }
+.fact-list li:last-child { border-bottom:0; }
+.clear-btn { padding:5px 12px; border:1px solid #f8514966; border-radius:8px;
+  background:#161b22; color:#f85149; font-weight:600; cursor:pointer; }
+.clear-btn:hover { background:#f8514933; }

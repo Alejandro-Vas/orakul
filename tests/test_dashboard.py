@@ -15,7 +15,9 @@ PASSWORD = "test-password"
 SECRET = "test-secret"
 
 
-def make_config(db_path: str, bot_token: str | None = None) -> Config:
+def make_config(
+    db_path: str, bot_token: str | None = None, extract_facts: bool = False
+) -> Config:
     return Config(
         bot_token=bot_token,
         llm_base_url="http://127.0.0.1:9999",
@@ -30,6 +32,7 @@ def make_config(db_path: str, bot_token: str | None = None) -> Config:
         dashboard_secret=SECRET,
         dashboard_host="127.0.0.1",
         dashboard_port=8090,
+        extract_facts=extract_facts,
     )
 
 
@@ -258,12 +261,12 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(res.status_code, 200)
         data = res.json()
         self.assertEqual(data["window_minutes"], 5)
-        self.assertEqual(data["bucket_seconds"], 60)
+        self.assertEqual(data["bucket_seconds"], 30)
         res = self.client.get("/api/metrics?minutes=15")
         self.assertEqual(res.status_code, 200)
         data = res.json()
         self.assertEqual(data["window_minutes"], 15)
-        self.assertEqual(data["bucket_seconds"], 60)
+        self.assertEqual(data["bucket_seconds"], 30)
 
 
 class SendTest(unittest.TestCase):
@@ -328,6 +331,80 @@ class SendTest(unittest.TestCase):
             )
         self.assertEqual(res.status_code, 502)
         self.assertIn("chat not found", res.json()["error"])
+
+    def test_facts_page_requires_login(self):
+        res = self.client.get("/facts", follow_redirects=False)
+        self.assertEqual(res.status_code, 303)
+        self.assertEqual(res.headers["location"], "/login")
+
+    def test_facts_page_with_session(self):
+        self.client.post("/login", data={"password": PASSWORD})
+        res = self.client.get("/facts")
+        self.assertEqual(res.status_code, 200)
+        self.assertIn("Собрать факты по всем", res.text)
+        self.assertIn("/api/facts", res.text)
+
+    def test_api_facts_unauthorized(self):
+        res = self.client.get("/api/facts")
+        self.assertEqual(res.status_code, 401)
+
+    def test_api_facts_lists_users_with_names(self):
+        self.client.post("/login", data={"password": PASSWORD})
+        storage.add_user_fact(self.db, user_id=1, fact="город — Сочи")
+        storage.log_event(
+            self.db,
+            direction="in",
+            chat_id=1,
+            text="привет",
+            user_id=1,
+            username="vasin",
+            full_name="Александр",
+        )
+        res = self.client.get("/api/facts")
+        self.assertEqual(res.status_code, 200)
+        users = res.json()["users"]
+        self.assertEqual(len(users), 1)
+        self.assertEqual(users[0]["user_id"], 1)
+        self.assertEqual(users[0]["full_name"], "Александр")
+        self.assertEqual(users[0]["facts"], ["город — Сочи"])
+
+    def test_clear_facts(self):
+        self.client.post("/login", data={"password": PASSWORD})
+        storage.add_user_fact(self.db, user_id=1, fact="факт A")
+        storage.add_user_fact(self.db, user_id=1, fact="факт B")
+        res = self.client.delete("/api/facts/1")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["deleted"], 2)
+        self.assertEqual(storage.get_user_facts(self.db, 1), [])
+
+    def test_clear_facts_unauthorized(self):
+        res = self.client.delete("/api/facts/1")
+        self.assertEqual(res.status_code, 401)
+
+    def test_hunt_status_unauthorized(self):
+        res = self.client.get("/api/facts/hunt")
+        self.assertEqual(res.status_code, 401)
+
+    def test_hunt_status_initial(self):
+        self.client.post("/login", data={"password": PASSWORD})
+        res = self.client.get("/api/facts/hunt")
+        self.assertEqual(res.status_code, 200)
+        state = res.json()
+        self.assertFalse(state["running"])
+        self.assertEqual(state["new_facts"], 0)
+
+    def test_hunt_start_disabled(self):
+        self.client.post("/login", data={"password": PASSWORD})
+        res = self.client.post("/api/facts/hunt")
+        self.assertEqual(res.status_code, 409)
+
+    def test_hunt_start_runs_when_enabled(self):
+        client = TestClient(create_app(make_config(self.db, extract_facts=True)))
+        client.post("/login", data={"password": PASSWORD})
+        with patch("dashboard.app.hunt_all", new=AsyncMock(return_value={})):
+            res = client.post("/api/facts/hunt")
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(res.json()["started"])
 
 
 if __name__ == "__main__":

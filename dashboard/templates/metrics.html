@@ -12,6 +12,7 @@
     <nav class="tabs">
       <a class="tab" href="/">Логи</a>
       <a class="tab active" href="/metrics">Метрики</a>
+      <a class="tab" href="/facts">Факты</a>
     </nav>
     <div class="controls">
       <div class="seg" id="window">
@@ -67,6 +68,9 @@
     const usersEl = document.getElementById("users");
     const mupdatedEl = document.getElementById("mupdated");
 
+    const CHART_WIDTH = 480, CHART_HEIGHT = 190;
+    const PAD_L = 36, PAD_R = 8, PAD_T = 12, PAD_B = 26;
+
     function esc(value) {
       return String(value == null ? "" : value)
         .replace(/&/g, "&amp;").replace(/</g, "&lt;")
@@ -101,8 +105,10 @@
         chartEl.innerHTML = '<div class="muted">Нет данных</div>';
         return;
       }
-      const width = 480, height = 190, padL = 30, padR = 8, padT = 12, padB = 26;
+      const width = CHART_WIDTH, height = CHART_HEIGHT;
+      const padL = PAD_L, padR = PAD_R, padT = PAD_T, padB = PAD_B;
       const plotW = width - padL - padR, plotH = height - padT - padB;
+      const labelStride = Math.max(1, Math.ceil(timeline.length / 8));
       const maxValue = Math.max(1, ...timeline.map(function (t) {
         return t.in;
       }));
@@ -132,7 +138,7 @@
         svg += '<circle cx="' + xAt(i) + '" cy="' + yAt(t.in) +
           '" r="3" fill="#58a6ff"><title>' + esc(t.label) +
           " — вход: " + t.in + "</title></circle>";
-        if (i % 3 === 0) {
+        if (i % labelStride === 0) {
           svg += '<text x="' + xAt(i) + '" y="' + (height - 8) +
             '" fill="#8b949e" font-size="10" text-anchor="middle">' +
             esc(t.label) + "</text>";
@@ -148,8 +154,10 @@
         lchartEl.innerHTML = '<div class="muted">Данных о времени обработки пока нет.</div>';
         return;
       }
-      const width = 480, height = 190, padL = 36, padR = 8, padT = 12, padB = 26;
+      const width = CHART_WIDTH, height = CHART_HEIGHT;
+      const padL = PAD_L, padR = PAD_R, padT = PAD_T, padB = PAD_B;
       const plotW = width - padL - padR, plotH = height - padT - padB;
+      const labelStride = Math.max(1, Math.ceil(timeline.length / 8));
       const values = [];
       timeline.forEach(function (t) {
         if (t.e2e_avg_ms != null) values.push(t.e2e_avg_ms);
@@ -185,7 +193,7 @@
             '" r="3" fill="#d29922"><title>' + esc(t.label) +
             " — от запроса: " + fmtMs(t.e2e_avg_ms) + "</title></circle>";
         }
-        if (i % 3 === 0) {
+        if (i % labelStride === 0) {
           svg += '<text x="' + xAt(i) + '" y="' + (height - 8) +
             '" fill="#8b949e" font-size="10" text-anchor="middle">' +
             esc(t.label) + "</text>";

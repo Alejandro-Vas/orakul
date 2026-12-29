@@ -52,10 +52,11 @@ def messages_word(count: int) -> str:
 
 
 def summary_prefix(count: int | None) -> str:
-    """Интро суммаризации: понятно, что это саммари, плюс число сообщений; пусто, если числа нет."""
+    """Интро суммаризации: понятно, что это саммари; число сообщений — если известно."""
+    intro = random.choice(SUMMARY_INTROS)
     if count is None:
-        return ""
-    return f"{random.choice(SUMMARY_INTROS)} — {count} {messages_word(count)}:\n\n"
+        return f"{intro}:\n\n"
+    return f"{intro} — {count} {messages_word(count)}:\n\n"
 
 
 def facts_word(count: int) -> str:

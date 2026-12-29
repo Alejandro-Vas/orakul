@@ -39,3 +39,10 @@ class UserFact(Base):
     created_at: Mapped[float] = mapped_column(REAL, nullable=False)
 
     __table_args__ = (Index("idx_user_facts_user", "user_id"),)
+
+
+class Meta(Base):
+    __tablename__ = "meta"
+
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    value: Mapped[str] = mapped_column(Text, nullable=False)

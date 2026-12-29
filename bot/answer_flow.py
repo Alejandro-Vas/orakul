@@ -6,6 +6,8 @@ import asyncio
 import logging
 import time
 
+from typing import NamedTuple
+
 from aiogram.enums import ChatAction
 from aiogram.exceptions import TelegramAPIError
 from aiogram.types import Message
@@ -21,6 +23,7 @@ from bot.telegram_ui import (
     edit_stream_preview,
     feedback_keyboard,
     keep_typing,
+    retry_keyboard,
     send_long,
 )
 from orakul import storage
@@ -32,6 +35,33 @@ logger = logging.getLogger(__name__)
 CACHE_TTL_SECONDS = 30.0
 
 RESPONSE_CACHE = ResponseCache(CACHE_TTL_SECONDS)
+
+
+class RetryRequest(NamedTuple):
+    user_text: str
+    system_prompt: str
+    temperature: float
+    prefix: str
+
+
+RETRY_TTL_SECONDS = 600.0
+RETRY_STORE: dict[int, tuple[float, RetryRequest]] = {}
+
+
+def save_retry_request(chat_id: int, request: RetryRequest) -> None:
+    """Запоминает упавший запрос чата: кнопка «Повторить» переотвечает на него."""
+    RETRY_STORE[chat_id] = (time.time(), request)
+
+
+def pop_retry_request(chat_id: int) -> RetryRequest | None:
+    """Достаёт и стирает упавший запрос; None, если его нет или истёк TTL."""
+    item = RETRY_STORE.pop(chat_id, None)
+    if item is None:
+        return None
+    saved_at, request = item
+    if time.time() - saved_at >= RETRY_TTL_SECONDS:
+        return None
+    return request
 
 
 def log_message_event(
@@ -167,7 +197,15 @@ async def ask_llm(
                 status="error",
                 total_ms=elapsed_ms(queued_at),
             )
-            await answer_chunk(message, f"⚡ Модель не ответила: {stream_error}")
+            save_retry_request(
+                message.chat.id,
+                RetryRequest(user_text, system_prompt, temperature, prefix),
+            )
+            await answer_chunk(
+                message,
+                f"⚡ Модель не ответила: {stream_error}",
+                reply_markup=retry_keyboard(),
+            )
             return None
 
         duration_ms = (time.monotonic() - started) * 1000

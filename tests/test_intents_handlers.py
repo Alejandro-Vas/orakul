@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from orakul.llm import LLMError
 
 from bot import handlers, history, wisdom
-from bot.answer_flow import RESPONSE_CACHE
+from bot.answer_flow import RESPONSE_CACHE, RETRY_STORE, RetryRequest, save_retry_request
 from bot.handlers import (
     PREDICTION_CACHE,
     apply_intents,
@@ -18,6 +18,8 @@ from bot.handlers import (
     on_plain_text,
     on_predict,
     on_remember,
+    on_retry,
+    on_start,
     on_summarize,
     on_think,
 )
@@ -25,6 +27,7 @@ from bot.text_utils import SUMMARY_INTROS, needs_context
 from tests.test_ask_llm import FakeBot, FakeLLM, FakeStreamMessage
 from orakul import storage
 from orakul.config import Config
+from orakul.prompts import ANSWER_SYSTEM
 
 
 class IntentMessage:
@@ -97,13 +100,14 @@ class ApplyIntentsTest(unittest.TestCase):
         self.assertIn("Применяю", message.answers[0])
         self.assertEqual(llm.calls, 0)
 
-    def test_summary_from_reply_uses_reply_text_without_prefix(self):
+    def test_summary_from_reply_uses_reply_text_with_intro(self):
         replied = IntentMessage("длинный исходный текст")
         message = IntentMessage("суммаризуй", reply_to=replied)
         llm = FakeLLM(answer="выжимка")
         asyncio.run(apply_intents(message, llm, self.config, True, False, me_id=7))
         self.assertEqual(llm.last_user_content, "длинный исходный текст")
-        self.assertEqual(message.edited, "выжимка")
+        self.assertTrue(any(message.edited.startswith(i) for i in SUMMARY_INTROS))
+        self.assertIn("выжимка", message.edited)
 
     def test_reply_to_bot_message_summarizes_chat_history(self):
         history.CHAT_HISTORY[1] = deque(["а", "б", "в"], maxlen=history.HISTORY_LIMIT)
@@ -398,11 +402,12 @@ class SummarizeIntroTest(unittest.TestCase):
         self.assertIn("2 сообщения:", message.edited)
         self.assertEqual(llm.last_user_content, "а\nб")
 
-    def test_sum_text_argument_has_no_intro(self):
+    def test_sum_text_argument_gets_intro_without_count(self):
         message = IntentMessage("/sum вот текст")
         llm = FakeLLM(answer="выжимка")
         asyncio.run(on_summarize(message, llm, self.config))
-        self.assertEqual(message.edited, "выжимка")
+        self.assertTrue(any(message.edited.startswith(i) for i in SUMMARY_INTROS))
+        self.assertIn("выжимка", message.edited)
         self.assertEqual(llm.last_user_content, "вот текст")
 
 
@@ -556,6 +561,77 @@ class ReflectionTest(unittest.TestCase):
         asyncio.run(on_think(message, llm, self.config))
         self.assertIn("Над чем размышлять", message.answers[0])
         self.assertEqual(llm.calls, 0)
+
+
+class OnStartQuickRepliesTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = str(Path(self.tmp.name) / "start.db")
+        storage.init_db(self.db)
+        self.config = make_config(self.db)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _run(self, chat_type):
+        message = IntentMessage(text="/start", chat_type=chat_type)
+        asyncio.run(on_start(message, self.config))
+        return message
+
+    def test_private_gets_quick_replies_keyboard(self):
+        message = self._run("private")
+        markup = message.last_reply_markup
+        self.assertIsNotNone(markup)
+        buttons = [button.text for row in markup.keyboard for button in row]
+        self.assertEqual(buttons, ["/predict", "/sum", "/games", "/wisdom"])
+
+    def test_group_gets_no_keyboard(self):
+        message = self._run("supergroup")
+        self.assertIsNone(message.last_reply_markup)
+
+
+class FakeRetryCallback:
+    def __init__(self, message):
+        self.data = "retry"
+        self.from_user = SimpleNamespace(id=42, username="vasin", full_name="Александр В")
+        self.message = message
+        self.answers = []
+
+    async def answer(self, text=None):
+        self.answers.append(text)
+
+
+class OnRetryTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = str(Path(self.tmp.name) / "retry.db")
+        storage.init_db(self.db)
+        self.config = make_config(self.db)
+        RETRY_STORE.clear()
+        RESPONSE_CACHE.clear()
+
+    def tearDown(self):
+        RETRY_STORE.clear()
+        RESPONSE_CACHE.clear()
+        self.tmp.cleanup()
+
+    def test_retry_reruns_saved_request(self):
+        save_retry_request(1, RetryRequest("старый вопрос", ANSWER_SYSTEM, 0.6, ""))
+        message = IntentMessage(text="⚡ Модель не ответила")
+        callback = FakeRetryCallback(message)
+        llm = FakeLLM(answer="новый ответ")
+        asyncio.run(on_retry(callback, llm, self.config))
+        self.assertEqual(llm.last_user_content, "старый вопрос")
+        self.assertEqual(llm.last_temperature, 0.6)
+        self.assertEqual(message.edited, "новый ответ")
+
+    def test_retry_without_saved_request_answers_fallback(self):
+        message = IntentMessage(text="⚡ Модель не ответила")
+        callback = FakeRetryCallback(message)
+        llm = FakeLLM(answer="не должен вызываться")
+        asyncio.run(on_retry(callback, llm, self.config))
+        self.assertEqual(llm.calls, 0)
+        self.assertIn("Повтор недоступен", callback.answers[0])
 
 
 if __name__ == "__main__":

@@ -8,8 +8,15 @@ from types import SimpleNamespace
 
 from aiogram.exceptions import TelegramRetryAfter
 
-from bot import telegram_ui
-from bot.answer_flow import RESPONSE_CACHE, ask_llm
+from bot import answer_flow, telegram_ui
+from bot.answer_flow import (
+    RESPONSE_CACHE,
+    RETRY_STORE,
+    RetryRequest,
+    ask_llm,
+    pop_retry_request,
+    save_retry_request,
+)
 from bot.telegram_ui import STREAM_PLACEHOLDER, answer_chunk
 from orakul import storage
 from orakul.config import Config
@@ -136,6 +143,7 @@ class CountingBot(FakeBot):
 class AskLlmTest(unittest.TestCase):
     def setUp(self):
         RESPONSE_CACHE.clear()
+        RETRY_STORE.clear()
         self.tmp = tempfile.TemporaryDirectory()
         self.db = str(Path(self.tmp.name) / "ask.db")
         storage.init_db(self.db)
@@ -188,6 +196,18 @@ class AskLlmTest(unittest.TestCase):
         self.assertEqual(answer["status"], "error")
         self.assertIn("сервер упал", answer["text"])
         self.assertEqual(message.answers, ["⚡ Модель не ответила: сервер упал"])
+
+    def test_model_error_offers_retry_button_and_saves_request(self):
+        self._seed_question()
+        message = self._ask(FakeLLM(error=LLMError("сервер упал")))
+        markup = message.last_reply_markup
+        self.assertIsNotNone(markup)
+        self.assertEqual(markup.inline_keyboard[0][0].callback_data, "retry")
+        request = pop_retry_request(1)
+        self.assertIsNotNone(request)
+        self.assertEqual(request.user_text, "вопрос")
+        self.assertEqual(request.system_prompt, ANSWER_SYSTEM)
+        self.assertIsNone(pop_retry_request(1))
 
     def test_midstream_error_finalizes_partial_answer(self):
         self._seed_question()
@@ -351,6 +371,28 @@ class TypingKeepaliveTest(unittest.TestCase):
             self.assertLessEqual(message.bot.typing_count, 1)
 
         asyncio.run(run())
+
+
+class RetryRequestStoreTest(unittest.TestCase):
+    def setUp(self):
+        RETRY_STORE.clear()
+
+    def tearDown(self):
+        RETRY_STORE.clear()
+
+    def test_saved_request_is_popped_once(self):
+        save_retry_request(9, RetryRequest("текст", "промпт", 0.5, "интро: "))
+        request = pop_retry_request(9)
+        self.assertEqual(request.prefix, "интро: ")
+        self.assertEqual(request.temperature, 0.5)
+        self.assertIsNone(pop_retry_request(9))
+
+    def test_expired_request_is_dropped(self):
+        RETRY_STORE[7] = (
+            time.time() - answer_flow.RETRY_TTL_SECONDS - 1,
+            RetryRequest("текст", "промпт", 0.3, ""),
+        )
+        self.assertIsNone(pop_retry_request(7))
 
 
 if __name__ == "__main__":

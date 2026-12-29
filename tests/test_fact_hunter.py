@@ -1,16 +1,24 @@
-"""Тесты фоновой охоты за фактами: парсинг, дедупликация, отбор сообщений, кап."""
+"""Тесты фоновой охоты за фактами: парсинг, дедупликация, отбор сообщений, кап, гейты."""
+import asyncio
 import sqlite3
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from bot.fact_hunter import (
     FACTS_CAP,
     active_user_ids,
+    bot_is_idle,
+    candidate_user_ids,
     collect_messages,
+    hunt_all,
     hunt_user,
     parse_facts,
 )
+from orakul import storage
+from orakul.config import Config
 
 
 class ParseFactsTest(unittest.TestCase):
@@ -136,6 +144,79 @@ class EventsDbTest(unittest.TestCase):
         conn.commit()
         conn.close()
         self.assertEqual(active_user_ids(self.db_path), [2, 1])
+
+
+class HuntGatesTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db_path = str(Path(self.tmp.name) / "bot.db")
+        storage.init_db(self.db_path)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _add_incoming(self, user_id, ts):
+        conn = sqlite3.connect(self.db_path)
+        conn.execute(
+            "INSERT INTO events (ts, direction, user_id, chat_id, text) "
+            "VALUES (?, 'in', ?, 1, 'сообщение')",
+            (ts, user_id),
+        )
+        conn.commit()
+        conn.close()
+
+    def test_idle_when_no_incoming(self):
+        self.assertTrue(bot_is_idle(self.db_path, 10))
+
+    def test_not_idle_right_after_message(self):
+        self._add_incoming(1, time.time())
+        self.assertFalse(bot_is_idle(self.db_path, 10))
+
+    def test_idle_after_long_quiet(self):
+        self._add_incoming(1, time.time() - 3600)
+        self.assertTrue(bot_is_idle(self.db_path, 10))
+
+    def test_candidate_first_run_takes_all_active(self):
+        self._add_incoming(1, time.time())
+        self._add_incoming(2, time.time())
+        self.assertEqual(sorted(candidate_user_ids(self.db_path)), [1, 2])
+
+    def test_candidate_since_last_hunt_filters_old(self):
+        now = time.time()
+        self._add_incoming(1, now - 100)
+        self._add_incoming(2, now)
+        storage.set_last_hunt_ts(self.db_path, now - 50)
+        self.assertEqual(candidate_user_ids(self.db_path), [2])
+
+    def test_hunt_all_advances_watermark(self):
+        self._add_incoming(1, time.time())
+        config = Config(
+            bot_token=None,
+            llm_base_url="http://127.0.0.1:9",
+            llm_model="m",
+            llm_timeout=1.0,
+            max_input_chars=100,
+            max_concurrent_updates=1,
+            rate_limit_seconds=1.0,
+            rate_limit_burst=1,
+            db_path=self.db_path,
+            dashboard_password=None,
+            dashboard_secret=None,
+            dashboard_host="127.0.0.1",
+            dashboard_port=1,
+        )
+
+        class FakeLLM:
+            def __init__(self, **kwargs):
+                pass
+
+            async def chat(self, **kwargs):
+                return "пусто"
+
+        with patch("bot.fact_hunter.LLMClient", FakeLLM):
+            results = asyncio.run(hunt_all(config))
+        self.assertEqual(results, {1: []})
+        self.assertIsNotNone(storage.get_last_hunt_ts(self.db_path))
 
 
 if __name__ == "__main__":

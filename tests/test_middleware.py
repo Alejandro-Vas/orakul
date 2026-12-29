@@ -9,7 +9,7 @@ from aiogram.types import Chat, Message, User
 
 from bot.answer_flow import RESPONSE_CACHE
 from bot.telegram_ui import THINKING_NOTICES
-from bot.middleware import ChatQueueMiddleware
+from bot.middleware import DROPPED_NOTICE, ChatQueueMiddleware
 from orakul.prompts import answer_system
 
 
@@ -388,6 +388,51 @@ class ThinkingNoticeTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(done)
         self.assertEqual(processed, ["m1", "m3", "m4"])
         self.assertTrue(dropped_notice.deleted)
+
+    async def test_dropped_message_user_notified_when_will_respond(self):
+        bot = NoticeBot()
+        gate = asyncio.Event()
+        processed: list[str] = []
+
+        async def blocking_handler(event, data):
+            await gate.wait()
+            processed.append(event.text)
+
+        middleware = self._middleware(max_concurrent=1, max_queue_per_chat=2)
+        await middleware(blocking_handler, make_message(1, "m1"), {"bot": bot})
+        taken = await self._wait_until(lambda: middleware._queues[1].empty())
+        self.assertTrue(taken)
+        for text in ("m2", "m3", "m4"):
+            await middleware(blocking_handler, make_message(1, text), {"bot": bot})
+        gate.set()
+        done = await self._wait_until(lambda: len(processed) == 3)
+        self.assertTrue(done)
+        notices = [item for item in bot.sent if item.text == DROPPED_NOTICE]
+        self.assertEqual(len(notices), 1)
+        self.assertEqual(notices[0].kwargs.get("reply_to_message_id"), 1)
+
+    async def test_dropped_ignored_group_message_stays_silent(self):
+        bot = NoticeBot()
+        data = {"bot": bot, "me_id": 7, "me_username": "ora_bot"}
+        gate = asyncio.Event()
+        processed: list[str] = []
+
+        async def blocking_handler(event, data):
+            await gate.wait()
+            processed.append(event.text)
+
+        middleware = self._middleware(max_concurrent=1, max_queue_per_chat=2)
+        group_chat = Chat(id=-5, type="supergroup")
+        await middleware(blocking_handler, make_message(1, "m1", chat=group_chat), data)
+        taken = await self._wait_until(lambda: middleware._queues[-5].empty())
+        self.assertTrue(taken)
+        for text in ("m2", "m3", "m4"):
+            await middleware(blocking_handler, make_message(1, text, chat=group_chat), data)
+        gate.set()
+        done = await self._wait_until(lambda: len(processed) == 3)
+        self.assertTrue(done)
+        notices = [item for item in bot.sent if item.text == DROPPED_NOTICE]
+        self.assertEqual(notices, [])
 
     async def test_commands_other_than_sum_get_no_notice(self):
         bot = NoticeBot()

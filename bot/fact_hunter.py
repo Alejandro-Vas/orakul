@@ -1,11 +1,14 @@
 """Фоновая охота за фактами: устойчивые факты о юзере из его собственных сообщений.
 
-Запускается по cron в простое (inference/fact_hunt.sh) или вручную:
-.venv/bin/python -m bot.fact_hunter. Флаг EXTRACT_FACTS в .env — выключатель.
+Запускается по cron раз в час (inference/fact_hunt.sh) или вручную:
+.venv/bin/python -m bot.fact_hunter. Час пропускается, если бот не простаивал
+FACT_HUNT_IDLE_MINUTES; берутся юзеры, писавшие с прошлого сбора (метка
+last_hunt_ts в таблице meta). Флаг EXTRACT_FACTS в .env — выключатель.
 """
 import asyncio
 import re
 import sqlite3
+import time
 
 from orakul import storage
 from orakul.config import Config
@@ -77,6 +80,22 @@ def active_user_ids(db_path: str, limit: int = ACTIVE_USERS_LIMIT) -> list[int]:
     return [row[0] for row in rows]
 
 
+def bot_is_idle(db_path: str, idle_minutes: int) -> bool:
+    """Бот простаивает: последнее входящее сообщение было не меньше idle_minutes назад."""
+    last = storage.last_incoming_ts(db_path)
+    if last is None:
+        return True
+    return (time.time() - last) >= idle_minutes * 60
+
+
+def candidate_user_ids(db_path: str, limit: int = ACTIVE_USERS_LIMIT) -> list[int]:
+    """Юзеры для охоты: писавшие с прошлого сбора; при первом сборе — все активные."""
+    last_hunt = storage.get_last_hunt_ts(db_path)
+    if last_hunt is None:
+        return active_user_ids(db_path, limit)
+    return storage.users_incoming_since(db_path, last_hunt, limit)
+
+
 async def hunt_user(llm: LLMClient, db_path: str, user_id: int) -> list[str]:
     """Один юзер: собрать сообщения, спросить модель, записать новые факты."""
     known = storage.get_user_facts(db_path, user_id)
@@ -104,15 +123,16 @@ async def hunt_user(llm: LLMClient, db_path: str, user_id: int) -> list[str]:
 
 
 async def hunt_all(config: Config) -> dict[int, list[str]]:
-    """Последовательно по всем активным юзерам — слоты инференса не отъедаем пачкой."""
+    """Последовательно по юзерам, писавшим с прошлого сбора — слоты не отъедаем пачкой."""
     llm = LLMClient(
         base_url=config.llm_base_url,
         model=config.llm_model,
         timeout=config.llm_timeout,
     )
     results: dict[int, list[str]] = {}
-    for user_id in active_user_ids(config.db_path):
+    for user_id in candidate_user_ids(config.db_path):
         results[user_id] = await hunt_user(llm, config.db_path, user_id)
+    storage.set_last_hunt_ts(config.db_path, time.time())
     return results
 
 
@@ -120,6 +140,12 @@ def main() -> None:
     config = Config.from_env()
     if not config.extract_facts:
         print("EXTRACT_FACTS выключен — охота за фактами пропущена")
+        return
+    if not bot_is_idle(config.db_path, config.fact_hunt_idle_minutes):
+        print(
+            f"Бот не простаивал {config.fact_hunt_idle_minutes} мин — "
+            "охота за фактами пропущена"
+        )
         return
     results = asyncio.run(hunt_all(config))
     for user_id, facts in results.items():

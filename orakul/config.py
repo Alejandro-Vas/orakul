@@ -24,6 +24,7 @@ class Config:
     dashboard_host: str
     dashboard_port: int
     extract_facts: bool = False
+    fact_hunt_idle_minutes: int = 10
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -46,4 +47,5 @@ class Config:
             dashboard_port=int(os.environ.get("DASHBOARD_PORT", "8090")),
             extract_facts=os.environ.get("EXTRACT_FACTS", "0").strip().lower()
             in ("1", "on", "true", "yes"),
+            fact_hunt_idle_minutes=int(os.environ.get("FACT_HUNT_IDLE_MINUTES", "10")),
         )

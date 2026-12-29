@@ -58,8 +58,12 @@ class SummaryIntroTest(unittest.TestCase):
         self.assertEqual(messages_word(11), "сообщений")
         self.assertEqual(messages_word(100), "сообщений")
 
-    def test_prefix_without_count_is_empty(self):
-        self.assertEqual(summary_prefix(None), "")
+    def test_prefix_without_count_still_signals_summary(self):
+        prefix = summary_prefix(None)
+        intro = next(i for i in SUMMARY_INTROS if prefix.startswith(i))
+        self.assertIn(intro, SUMMARY_INTROS)
+        self.assertTrue(prefix.endswith(":\n\n"))
+        self.assertNotIn("—", prefix)
 
     def test_prefix_signals_summary_and_count(self):
         for count in (1, 3, 42, 100):

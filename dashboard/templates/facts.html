@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Оракул — факты</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <span class="logo">Оракул</span>
+    <nav class="tabs">
+      <a class="tab" href="/">Логи</a>
+      <a class="tab" href="/metrics">Метрики</a>
+      <a class="tab active" href="/facts">Факты</a>
+    </nav>
+    <div class="controls">
+      <span id="hunt-status" class="muted"></span>
+      <button id="hunt-btn">Собрать факты по всем</button>
+      <button id="refresh">Обновить</button>
+      <a href="/logout">Выйти</a>
+    </div>
+  </header>
+  <main>
+    <div id="facts"></div>
+  </main>
+  <div class="modal-overlay" id="confirm" hidden>
+    <div class="modal modal-sm">
+      <div class="modal-head">
+        <span>Удаление фактов</span>
+        <button class="modal-close" id="confirm-close" aria-label="Закрыть">×</button>
+      </div>
+      <div class="modal-body">
+        <div id="confirm-text" class="confirm-text"></div>
+        <div class="confirm-actions">
+          <button class="btn-secondary" id="confirm-cancel">Отмена</button>
+          <button class="btn-danger" id="confirm-ok">Удалить</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script>
+    const factsEl = document.getElementById("facts");
+    const huntStatusEl = document.getElementById("hunt-status");
+    const huntBtn = document.getElementById("hunt-btn");
+    let huntTimer = null;
+
+    function esc(value) {
+      return String(value == null ? "" : value)
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    function factsWord(count) {
+      const mod10 = count % 10;
+      const mod100 = count % 100;
+      if (mod10 === 1 && mod100 !== 11) return "факт";
+      if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return "факта";
+      return "фактов";
+    }
+
+    function userWho(user) {
+      const name = user.full_name || "";
+      const handle = user.username ? "@" + user.username : "";
+      const who = [name, handle].filter(Boolean).join(" ");
+      return who || "id " + user.user_id;
+    }
+
+    async function loadFacts() {
+      try {
+        const res = await fetch("/api/facts");
+        if (res.status === 401) { location.href = "/login"; return; }
+        const data = await res.json();
+        const users = data.users || [];
+        if (users.length === 0) {
+          factsEl.innerHTML =
+            '<div class="empty">Фактов пока нет — нажмите «Собрать факты по всем».</div>';
+          return;
+        }
+        let html = "";
+        for (const user of users) {
+          const who = userWho(user);
+          html += '<div class="panel fact-card">' +
+            '<div class="panel-head"><h2>' + esc(who) + "</h2>" +
+            '<div class="head-actions"><span class="muted">' + user.fact_count +
+            " " + factsWord(user.fact_count) + "</span>" +
+            '<button class="clear-btn" data-user="' + user.user_id +
+            '" data-label="' + esc(who) + '">Очистить</button></div></div>' +
+            '<ul class="fact-list">' +
+            user.facts.map(function (fact) { return "<li>" + esc(fact) + "</li>"; }).join("") +
+            "</ul></div>";
+        }
+        factsEl.innerHTML = html;
+      } catch (err) {
+        factsEl.innerHTML = '<div class="empty">Ошибка загрузки: ' + esc(err) + "</div>";
+      }
+    }
+
+    function stopHuntPolling() {
+      if (huntTimer) { clearInterval(huntTimer); huntTimer = null; }
+    }
+
+    async function pollHunt() {
+      stopHuntPolling();
+      huntTimer = setInterval(async function () {
+        try {
+          const res = await fetch("/api/facts/hunt");
+          if (res.status === 401) { location.href = "/login"; return; }
+          const state = await res.json();
+          if (state.running) {
+            huntStatusEl.textContent = "Идёт сбор…";
+            return;
+          }
+          stopHuntPolling();
+          if (state.error) {
+            huntStatusEl.textContent = "Ошибка сбора: " + state.error;
+          } else {
+            huntStatusEl.textContent = "Сбор завершён: +" + state.new_facts + " " +
+              factsWord(state.new_facts) + " · юзеров: " + state.processed;
+          }
+          loadFacts();
+        } catch (err) {
+          // сбор ещё может идти — продолжаем опрос
+        }
+      }, 2000);
+    }
+
+    async function startHunt() {
+      try {
+        const res = await fetch("/api/facts/hunt", { method: "POST" });
+        if (res.status === 401) { location.href = "/login"; return; }
+        const data = await res.json();
+        if (!res.ok) {
+          huntStatusEl.textContent = data.error || "Ошибка запуска сбора";
+          return;
+        }
+        huntStatusEl.textContent = "Идёт сбор…";
+        pollHunt();
+      } catch (err) {
+        huntStatusEl.textContent = "Ошибка запуска: " + err;
+      }
+    }
+
+    const confirmEl = document.getElementById("confirm");
+    const confirmTextEl = document.getElementById("confirm-text");
+    let pendingClearUser = null;
+
+    function openClear(userId, label) {
+      pendingClearUser = userId;
+      confirmTextEl.innerHTML =
+        "<p>Удалить все факты юзера «" + esc(label) + "»? Действие необратимо.</p>";
+      confirmEl.hidden = false;
+    }
+
+    function closeConfirm() {
+      pendingClearUser = null;
+      confirmEl.hidden = true;
+    }
+
+    async function clearConfirmed() {
+      if (pendingClearUser == null) return;
+      try {
+        const res = await fetch("/api/facts/" + pendingClearUser, { method: "DELETE" });
+        if (res.status === 401) { location.href = "/login"; return; }
+        closeConfirm();
+        loadFacts();
+      } catch (err) {
+        confirmTextEl.innerHTML = "<p>Ошибка удаления: " + esc(err) + "</p>";
+      }
+    }
+
+    document.getElementById("confirm-ok").addEventListener("click", clearConfirmed);
+    document.getElementById("confirm-cancel").addEventListener("click", closeConfirm);
+    document.getElementById("confirm-close").addEventListener("click", closeConfirm);
+    confirmEl.addEventListener("click", function (ev) {
+      if (ev.target === confirmEl) closeConfirm();
+    });
+
+    factsEl.addEventListener("click", function (ev) {
+      const clearBtn = ev.target.closest(".clear-btn");
+      if (clearBtn) openClear(clearBtn.dataset.user, clearBtn.dataset.label);
+    });
+
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape") closeConfirm();
+    });
+
+    huntBtn.addEventListener("click", startHunt);
+    document.getElementById("refresh").addEventListener("click", loadFacts);
+    loadFacts();
+  </script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+[Unit]
+Description=Orakul watchdog (health-checks and restarts, ping to monitoring)
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/orakul
+ExecStart=/opt/orakul/inference/watchdog.sh
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true

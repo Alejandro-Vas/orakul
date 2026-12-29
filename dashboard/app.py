@@ -1,4 +1,6 @@
 """FastAPI-приложение дашборда: страницы, API логов, сессии."""
+import asyncio
+import time
 from pathlib import Path
 
 import httpx
@@ -7,6 +9,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
+from bot.fact_hunter import hunt_all
 from dashboard.auth import (
     check_password,
     is_authed,
@@ -53,6 +56,28 @@ def create_app(config: Config) -> FastAPI:
         max_age=SESSION_MAX_AGE_SECONDS,
     )
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+    hunt_state = {
+        "running": False,
+        "finished_at": None,
+        "processed": 0,
+        "new_facts": 0,
+        "error": None,
+    }
+    hunt_task: asyncio.Task | None = None
+
+    async def _run_hunt() -> None:
+        hunt_state["running"] = True
+        hunt_state["error"] = None
+        try:
+            results = await hunt_all(config)
+            hunt_state["processed"] = len(results)
+            hunt_state["new_facts"] = sum(len(facts) for facts in results.values())
+        except Exception as exc:
+            hunt_state["error"] = str(exc)
+        finally:
+            hunt_state["running"] = False
+            hunt_state["finished_at"] = time.time()
 
     @app.get("/healthz")
     async def healthz() -> dict:
@@ -147,6 +172,46 @@ def create_app(config: Config) -> FastAPI:
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         bounded_minutes = max(1, min(minutes, 10080))
         return JSONResponse(storage.get_metrics(config.db_path, minutes=bounded_minutes))
+
+    @app.get("/facts", response_class=HTMLResponse)
+    async def facts_page(request: Request):
+        if not is_authed(request):
+            return RedirectResponse("/login", status_code=303)
+        return HTMLResponse(render("facts.html"))
+
+    @app.get("/api/facts")
+    async def api_facts(request: Request):
+        if not is_authed(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        return JSONResponse({"users": storage.facts_overview(config.db_path)})
+
+    @app.get("/api/facts/hunt")
+    async def api_facts_hunt_status(request: Request):
+        if not is_authed(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        return JSONResponse(hunt_state)
+
+    @app.post("/api/facts/hunt")
+    async def api_facts_hunt_start(request: Request):
+        nonlocal hunt_task
+        if not is_authed(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        if not config.extract_facts:
+            return JSONResponse(
+                {"error": "EXTRACT_FACTS выключен — сбор фактов недоступен"},
+                status_code=409,
+            )
+        if hunt_state["running"]:
+            return JSONResponse({"started": False, "running": True})
+        hunt_task = asyncio.create_task(_run_hunt())
+        return JSONResponse({"started": True})
+
+    @app.delete("/api/facts/{user_id}")
+    async def api_clear_facts(request: Request, user_id: int):
+        if not is_authed(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        deleted = storage.clear_user_facts(config.db_path, user_id)
+        return JSONResponse({"deleted": deleted})
 
     return app
 

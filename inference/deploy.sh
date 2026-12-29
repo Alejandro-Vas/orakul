@@ -11,10 +11,10 @@ if ! crontab -l 2>/dev/null | grep -Fq "inference/backup.sh"; then
     echo "Cron-бэкап установлен: $CRON_LINE"
 fi
 
-HUNT_CRON_LINE="45 3 * * * $ROOT/inference/fact_hunt.sh"
-if ! crontab -l 2>/dev/null | grep -Fq "inference/fact_hunt.sh"; then
-    (crontab -l 2>/dev/null; echo "$HUNT_CRON_LINE") | crontab -
-    echo "Cron-охоты за фактами установлен: $HUNT_CRON_LINE"
+HUNT_CRON_LINE="0 * * * * $ROOT/inference/fact_hunt.sh"
+if ! crontab -l 2>/dev/null | grep -Fxq "$HUNT_CRON_LINE"; then
+    (crontab -l 2>/dev/null | grep -Fv "inference/fact_hunt.sh"; echo "$HUNT_CRON_LINE") | crontab -
+    echo "Cron-охоты за фактами: $HUNT_CRON_LINE"
 fi
 
 if [ ! -x "$ROOT/.venv/bin/python" ]; then
@@ -29,6 +29,24 @@ if ! cmp -s "$ROOT/inference/orakul-llm.service" "$LLM_SERVICE"; then
     sudo systemctl restart orakul-llm
     echo "orakul-llm.service обновлён и перезапущен"
 fi
+
+for unit in orakul-bot orakul-dashboard; do
+    DEST=/etc/systemd/system/$unit.service
+    if ! cmp -s "$ROOT/inference/$unit.service" "$DEST"; then
+        sudo cp "$ROOT/inference/$unit.service" "$DEST"
+        sudo systemctl daemon-reload
+        echo "$unit.service обновлён"
+    fi
+done
+
+for watchdog_unit in orakul-watchdog.service orakul-watchdog.timer; do
+    if ! cmp -s "$ROOT/inference/$watchdog_unit" "/etc/systemd/system/$watchdog_unit"; then
+        sudo cp "$ROOT/inference/$watchdog_unit" "/etc/systemd/system/$watchdog_unit"
+        sudo systemctl daemon-reload
+        echo "$watchdog_unit установлен"
+    fi
+done
+sudo systemctl enable --now orakul-watchdog.timer
 
 sudo systemctl restart orakul-bot orakul-dashboard
 

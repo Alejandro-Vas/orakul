@@ -1,6 +1,8 @@
 [Unit]
 Description=Orakul LLM server (llama.cpp, OpenAI-compatible API)
 After=network.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
 
 [Service]
 Type=simple

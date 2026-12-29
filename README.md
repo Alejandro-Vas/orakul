@@ -111,13 +111,14 @@ Telegram ⇄ bot (aiogram 3, polling) ──HTTP──> llama.cpp server (OpenAI
 | `bot/wisdom.py` | «мудрость» юзера: уровни игривый/сбалансированный/глубокий — температура и тон ответов (JSON на диске) |
 | `dashboard/app.py` | веб-дашборд: FastAPI, страницы и API логов |
 | `dashboard/auth.py` | пароль и сессионный доступ дашборда |
-| `dashboard/templates/` | HTML дашборда (вход, вкладки «Логи» и «Метрики») |
+| `dashboard/templates/` | HTML дашборда (вход, вкладки «Логи», «Метрики» и «Факты») |
 | `dashboard/static/` | общий CSS дашборда |
 | `tests/` | unittest: хендлеры, история, форматирование, storage, дашборд |
 | `inference/setup_local.sh` | скачать GGUF-модель локально |
 | `inference/run_local.sh` | запустить llama-server локально |
 | `inference/setup_vps.sh` | собрать llama.cpp + скачать модель на VPS |
 | `inference/*.service` | systemd-юниты для VPS |
+| `inference/watchdog.sh` + `orakul-watchdog.timer` | watchdog: проверка модели/дашборда/бота каждую минуту, автоперезапуск, пинг мониторинга (`WATCHDOG_PING_URL`) |
 | `data/` | датасеты (позже) |
 
 ## Запуск локально
@@ -157,7 +158,7 @@ cp .env.example .env              # BOT_TOKEN можно оставить пус
 
 ## Веб-дашборд (админка)
 
-Отдельный процесс (FastAPI + uvicorn), две вкладки с переключателем сверху:
+Отдельный процесс (FastAPI + uvicorn), три вкладки с переключателем сверху:
 
 - **Логи** — вопросы пользователей (фильтр по юзеру: имя, `@username` или id;
   пагинация с выбором размера страницы 5/10/15/20/50/100, по умолчанию 50;
@@ -170,6 +171,10 @@ cp .env.example .env              # BOT_TOKEN можно оставить пус
   активность (вход) по бакетам (линейный график), время обработки запроса
   «от запроса до ответа» (с учётом очереди): график по бакетам + avg/p95/max
   (в сводке также чистый inference модели), ошибки, топ юзеров (автообновление каждые 10 с).
+- **Факты** — память о юзерах (таблица `user_facts`): персонажи и их устойчивые
+  факты. Кнопка «Собрать факты по всем» запускает охоту в фоне (берёт только
+  юзеров, писавших с прошлого сбора; требует `EXTRACT_FACTS=1`), «Очистить» по
+  юзеру удаляет все его факты с подтверждением.
 
 ```bash
 # пароль и секрет для входа (один раз, дописать в .env):
@@ -190,11 +195,14 @@ cp .env.example .env              # BOT_TOKEN можно оставить пус
   привязки нет — для них ответ подбирается по времени в том же чате (окно 10 мин).
 - По умолчанию слушает `127.0.0.1` (наружу не торчит). Для доступа извне — поставь
   `DASHBOARD_HOST=0.0.0.0` и спрячь за reverse-proxy с HTTPS; без прокси наружу не выставлять.
-- Эндпоинты: `GET /` (логи), `GET /metrics` (метрики), `GET /api/logs?user=&limit=&offset=`
-  (limit ≤ 1000, offset — смещение страницы; в ответе `total` для пагинации),
-  `DELETE /api/logs/{id}`, `POST /api/send` (отправка сообщения юзеру из админки:
-  `chat_id` + `text`, уходит через Bot API бота), `GET /api/metrics?minutes=` (окно 1–10080 мин),
-  `POST /login`, `GET /logout`, `GET /healthz`.
+- Эндпоинты: `GET /` (логи), `GET /metrics` (метрики), `GET /facts` (факты),
+  `GET /api/logs?user=&limit=&offset=` (limit ≤ 1000, offset — смещение страницы;
+  в ответе `total` для пагинации), `DELETE /api/logs/{id}`,
+  `POST /api/send` (отправка сообщения юзеру из админки: `chat_id` + `text`,
+  уходит через Bot API бота), `GET /api/metrics?minutes=` (окно 1–10080 мин),
+  `GET /api/facts` (факты по юзерам), `DELETE /api/facts/{user_id}` (очистить
+  факты юзера), `POST /api/facts/hunt` (запустить сбор в фоне),
+  `GET /api/facts/hunt` (статус сбора), `POST /login`, `GET /logout`, `GET /healthz`.
 
 ## Деплой на VPS
 
@@ -229,6 +237,8 @@ sudo systemctl enable --now orakul-llm orakul-dashboard orakul-bot
 # ежедневный бэкап bot.db и истории чатов, хранится 7 копий — на VPS ставится
 # автоматически при первом деплое (idempotent в deploy.sh):
 15 3 * * * /opt/orakul/inference/backup.sh
+# охота за фактами раз в час (в простой бота, только юзеры, писавшие с прошлого сбора):
+0 * * * * /opt/orakul/inference/fact_hunt.sh
 # раз в неделю — ротация локальных nohup-логов больше 10 МБ (на VPS логи пишет journald):
 0 4 * * 0 /путь/до/orakul/inference/rotate_logs.sh
 ```
@@ -251,8 +261,14 @@ guard по actor; push-триггера нет.
 `models/`, `.env`, `logs/` не трогаются никогда; затем `inference/deploy.sh`:
 бэкап через `backup.sh`, cron-бэкап (идемпотентно), venv и запинненные
 зависимости, синхронизация `orakul-llm.service` (daemon-reload + рестарт модели
-при изменении), рестарт бота и дашборда, health-чек `/healthz` и `/health`
+при изменении), установка watchdog-юнитов (`orakul-watchdog.service`/`.timer`,
+таймер включается), рестарт бота и дашборда, health-чек `/healthz` и `/health`
 модели. База при деплое не ломается.
+
+Watchdog (`inference/watchdog.sh`, systemd-таймер раз в минуту) проверяет
+`orakul-llm`, `orakul-dashboard`, `orakul-bot`: упавшие сервисы перезапускает,
+на problems не пингует мониторинг. Внешний контроль — `WATCHDOG_PING_URL`
+(healthchecks.io push-проверка) в `.env`: пропуск пингов = тревога.
 
 Контроль качества после правок промптов или модели — персона-регресс
 (`inference/regress.py`): 20 фиксированных промптов против живой модели,

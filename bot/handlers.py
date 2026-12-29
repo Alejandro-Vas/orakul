@@ -7,7 +7,7 @@ from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command, CommandStart
 from aiogram.types import CallbackQuery, Message
 
-from bot.answer_flow import ask_llm, log_message_event
+from bot.answer_flow import ask_llm, log_message_event, pop_retry_request
 from bot.gating import is_bot_mentioned, is_reply_to_bot
 from bot.games import ACTIVE_GAMES, WhoQuestion, build_who_question
 from bot.history import (
@@ -23,6 +23,7 @@ from bot.telegram_ui import (
     HELP_TEXT,
     games_keyboard,
     parse_feedback_data,
+    quick_replies,
     wisdom_keyboard,
     who_keyboard,
 )
@@ -76,7 +77,8 @@ def parse_sum_command(message: Message) -> tuple[str | None, int | None]:
 @router.message(CommandStart())
 async def on_start(message: Message, config: Config) -> None:
     log_message_event(message, config, "in", message.text or "")
-    await message.answer(HELP_TEXT)
+    is_private = message.chat.type == "private"
+    await message.answer(HELP_TEXT, reply_markup=quick_replies() if is_private else None)
 
 
 @router.message(Command("help"))
@@ -543,6 +545,30 @@ async def on_feedback(callback: CallbackQuery, config: Config) -> None:
         await message.edit_reply_markup()
     except TelegramAPIError:
         pass
+
+
+@router.callback_query(F.data == "retry")
+async def on_retry(callback: CallbackQuery, llm: LLMClient, config: Config) -> None:
+    """Кнопка «Повторить» под ошибкой модели: переотвечает на последний упавший запрос чата."""
+    message = callback.message
+    if message is None:
+        await callback.answer()
+        return
+    request = pop_retry_request(message.chat.id)
+    if request is None:
+        await callback.answer("Повтор недоступен — напиши вопрос заново")
+        return
+    await callback.answer()
+    await ask_llm(
+        message,
+        llm,
+        config,
+        request.system_prompt,
+        request.user_text,
+        temperature=request.temperature,
+        prefix=request.prefix,
+        feedback=True,
+    )
 
 
 @router.message(F.sticker)

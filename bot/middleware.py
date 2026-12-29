@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from aiogram import BaseMiddleware
+from aiogram.exceptions import TelegramAPIError
 from aiogram.types import Message, TelegramObject
 
 from bot.answer_flow import RESPONSE_CACHE
@@ -19,6 +20,10 @@ logger = logging.getLogger(__name__)
 
 MAX_QUEUE_PER_CHAT = 20
 CACHE_HIT_INTERVAL_SECONDS = 1.0
+DROPPED_NOTICE = (
+    "⚠️ Твоё сообщение отброшено: очередь бота перегружена — оно не будет "
+    "обработано. Напиши ещё раз."
+)
 
 
 class _TokenBucket:
@@ -125,13 +130,28 @@ class ChatQueueMiddleware(BaseMiddleware):
         is_full = queue.qsize() >= self._max_queue
         if not is_full:
             return
-        dropped_handler, _event, dropped_data, _queued_at = queue.get_nowait()
+        dropped_handler, dropped_event, dropped_data, _queued_at = queue.get_nowait()
         logger.warning(
             "Очередь чата %s переполнена (%s сообщений), самое старое отброшено",
             chat_id,
             self._max_queue,
         )
         await delete_thinking_notice(dropped_data.get("thinking_notice"))
+        await self._notify_dropped(dropped_event, dropped_data)
+
+    async def _notify_dropped(self, event: Message, data: dict[str, Any]) -> None:
+        """Юзер узнаёт, что его сообщение не дошло до модели: тихий дроп дезориентирует."""
+        bot = data.get("bot")
+        if bot is None or not self._will_respond(event, data):
+            return
+        try:
+            await bot.send_message(
+                chat_id=event.chat.id,
+                text=DROPPED_NOTICE,
+                reply_to_message_id=event.message_id,
+            )
+        except TelegramAPIError:
+            pass
 
     def _ensure_worker(self, chat_id: int, queue: asyncio.Queue) -> None:
         worker = self._workers.get(chat_id)

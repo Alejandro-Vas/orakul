@@ -5,7 +5,13 @@ import random
 from aiogram import Bot
 from aiogram.enums import ChatAction
 from aiogram.exceptions import TelegramAPIError, TelegramRetryAfter
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    KeyboardButton,
+    Message,
+    ReplyKeyboardMarkup,
+)
 
 from bot.formatting import clean_answer, split_for_telegram
 from bot.games import WhoQuestion
@@ -208,6 +214,15 @@ def parse_feedback_data(data: str) -> tuple[str, int] | None:
     return rating, int(msg_id)
 
 
+def retry_keyboard() -> InlineKeyboardMarkup:
+    """Кнопка под сообщением об ошибке модели: переотвечает на упавший запрос чата."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="🔁 Повторить", callback_data="retry")]
+        ]
+    )
+
+
 async def edit_stream_preview(target: Message, text: str) -> None:
     """Правка черновика накопленным ответом: ошибки Telegram просто пропускаем."""
     preview = clean_answer(text)[-3900:]
@@ -274,6 +289,18 @@ def games_keyboard() -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text="🔥 RoastMe", callback_data="game:roast")],
     ]
     return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def quick_replies() -> ReplyKeyboardMarkup:
+    """Кнопки-подсказки под /start: команда уходит одним тапом, клавиатура одноразовая."""
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [KeyboardButton(text="/predict"), KeyboardButton(text="/sum")],
+            [KeyboardButton(text="/games"), KeyboardButton(text="/wisdom")],
+        ],
+        resize_keyboard=True,
+        one_time_keyboard=True,
+    )
 
 
 def who_keyboard(question: WhoQuestion) -> InlineKeyboardMarkup:
