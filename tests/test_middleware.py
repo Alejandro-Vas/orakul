@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from aiogram.types import Chat, Message, User
 
 from bot.handlers import RESPONSE_CACHE, THINKING_NOTICES
-from bot.middleware import UserQueueMiddleware
+from bot.middleware import ChatQueueMiddleware
 from orakul.prompts import answer_system
 
 
@@ -28,7 +28,7 @@ def make_message(
     )
 
 
-class UserQueueMiddlewareTest(unittest.IsolatedAsyncioTestCase):
+class ChatQueueMiddlewareTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.handled: list[str] = []
 
@@ -46,7 +46,7 @@ class UserQueueMiddlewareTest(unittest.IsolatedAsyncioTestCase):
         return False
 
     async def test_processes_all_messages_in_order(self):
-        middleware = UserQueueMiddleware(
+        middleware = ChatQueueMiddleware(
             max_concurrent=4, rate_limit_seconds=0, rate_limit_burst=3
         )
         for text in ("a", "b", "c"):
@@ -57,7 +57,7 @@ class UserQueueMiddlewareTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.handled, ["a", "b", "c"])
 
     async def test_different_users_do_not_block_each_other(self):
-        middleware = UserQueueMiddleware(
+        middleware = ChatQueueMiddleware(
             max_concurrent=4, rate_limit_seconds=0, rate_limit_burst=3
         )
         await middleware(self.handler, make_message(1), {})
@@ -65,13 +65,49 @@ class UserQueueMiddlewareTest(unittest.IsolatedAsyncioTestCase):
         done = await self._wait_until(lambda: len(self.handled) == 2)
         self.assertTrue(done)
 
+    async def test_same_user_different_chats_do_not_block_each_other(self):
+        gate = asyncio.Event()
+        processed: list[str] = []
+
+        async def handler(event, data):
+            if event.chat.type == "private":
+                await gate.wait()
+            processed.append(event.text)
+
+        middleware = ChatQueueMiddleware(
+            max_concurrent=4, rate_limit_seconds=0, rate_limit_burst=3
+        )
+        await middleware(handler, make_message(1, "личка"), {})
+        taken = await self._wait_until(lambda: middleware._queues[1].empty())
+        self.assertTrue(taken)
+        group_chat = Chat(id=-5, type="supergroup")
+        await middleware(handler, make_message(1, "группа", chat=group_chat), {})
+        done = await self._wait_until(lambda: "группа" in processed)
+        self.assertTrue(done)
+        gate.set()
+        done = await self._wait_until(lambda: "личка" in processed)
+        self.assertTrue(done)
+
+    async def test_messages_in_one_chat_keep_order_across_users(self):
+        middleware = ChatQueueMiddleware(
+            max_concurrent=4, rate_limit_seconds=0, rate_limit_burst=3
+        )
+        group_chat = Chat(id=-5, type="supergroup")
+        for user_id, text in ((1, "a"), (2, "b"), (1, "c")):
+            await middleware(
+                self.handler, make_message(user_id, text, chat=group_chat), {}
+            )
+        done = await self._wait_until(lambda: len(self.handled) == 3)
+        self.assertTrue(done)
+        self.assertEqual(self.handled, ["a", "b", "c"])
+
     async def test_queued_at_passed_to_handler(self):
         seen: dict = {}
 
         async def handler(event, data):
             seen["queued_at"] = data.get("queued_at")
 
-        middleware = UserQueueMiddleware(
+        middleware = ChatQueueMiddleware(
             max_concurrent=4, rate_limit_seconds=0, rate_limit_burst=3
         )
         before = time.time()
@@ -82,7 +118,7 @@ class UserQueueMiddlewareTest(unittest.IsolatedAsyncioTestCase):
         self.assertLessEqual(seen["queued_at"], time.time())
 
     async def test_non_message_event_passes(self):
-        middleware = UserQueueMiddleware(
+        middleware = ChatQueueMiddleware(
             max_concurrent=4, rate_limit_seconds=0, rate_limit_burst=3
         )
 
@@ -93,7 +129,7 @@ class UserQueueMiddlewareTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, "ok")
 
     async def test_burst_allowed_then_throttled(self):
-        middleware = UserQueueMiddleware(
+        middleware = ChatQueueMiddleware(
             max_concurrent=4, rate_limit_seconds=10, rate_limit_burst=3
         )
         for i in range(4):
@@ -106,7 +142,7 @@ class UserQueueMiddlewareTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.handled), 3)
 
     async def test_token_bucket_spaces_messages(self):
-        middleware = UserQueueMiddleware(
+        middleware = ChatQueueMiddleware(
             max_concurrent=4, rate_limit_seconds=0.1, rate_limit_burst=2
         )
         started = asyncio.get_running_loop().time()
@@ -119,7 +155,7 @@ class UserQueueMiddlewareTest(unittest.IsolatedAsyncioTestCase):
         self.assertLess(elapsed, 1.0)
 
     async def test_ignored_group_message_skips_token(self):
-        middleware = UserQueueMiddleware(
+        middleware = ChatQueueMiddleware(
             max_concurrent=4, rate_limit_seconds=1.0, rate_limit_burst=1
         )
         data = {"me_id": 7, "me_username": "ora_bot"}
@@ -143,7 +179,7 @@ class UserQueueMiddlewareTest(unittest.IsolatedAsyncioTestCase):
     async def test_cache_hit_skips_token_wait(self):
         RESPONSE_CACHE.clear()
         RESPONSE_CACHE.set(1, answer_system("повтор"), "повтор", "кеш-ответ")
-        middleware = UserQueueMiddleware(
+        middleware = ChatQueueMiddleware(
             max_concurrent=4,
             rate_limit_seconds=0.3,
             rate_limit_burst=1,
@@ -160,7 +196,7 @@ class UserQueueMiddlewareTest(unittest.IsolatedAsyncioTestCase):
     async def test_cache_hits_are_floored_per_chat(self):
         RESPONSE_CACHE.clear()
         RESPONSE_CACHE.set(1, answer_system("повтор"), "повтор", "кеш-ответ")
-        middleware = UserQueueMiddleware(
+        middleware = ChatQueueMiddleware(
             max_concurrent=4,
             rate_limit_seconds=0,
             rate_limit_burst=3,
@@ -182,11 +218,11 @@ class UserQueueMiddlewareTest(unittest.IsolatedAsyncioTestCase):
             await gate.wait()
             processed.append(event.text)
 
-        middleware = UserQueueMiddleware(
+        middleware = ChatQueueMiddleware(
             max_concurrent=1,
             rate_limit_seconds=0,
             rate_limit_burst=3,
-            max_queue_per_user=2,
+            max_queue_per_chat=2,
         )
         await middleware(handler, make_message(1, "m1"), {})
         taken = await self._wait_until(lambda: middleware._queues[1].empty())
@@ -204,7 +240,7 @@ class UserQueueMiddlewareTest(unittest.IsolatedAsyncioTestCase):
                 raise RuntimeError("boom")
             self.handled.append(event.text)
 
-        middleware = UserQueueMiddleware(
+        middleware = ChatQueueMiddleware(
             max_concurrent=1, rate_limit_seconds=0, rate_limit_burst=3
         )
         with self.assertLogs("bot.middleware", level="ERROR"):
@@ -226,7 +262,7 @@ class UserQueueMiddlewareTest(unittest.IsolatedAsyncioTestCase):
             active -= 1
             finished += 1
 
-        middleware = UserQueueMiddleware(
+        middleware = ChatQueueMiddleware(
             max_concurrent=1, rate_limit_seconds=0, rate_limit_burst=3
         )
         for user_id in (1, 2, 3):
@@ -271,7 +307,7 @@ class ThinkingNoticeTest(unittest.IsolatedAsyncioTestCase):
             "rate_limit_burst": 3,
         }
         defaults.update(options)
-        return UserQueueMiddleware(**defaults)
+        return ChatQueueMiddleware(**defaults)
 
     async def test_cache_hit_gets_no_notice(self):
         bot = NoticeBot()
@@ -336,7 +372,7 @@ class ThinkingNoticeTest(unittest.IsolatedAsyncioTestCase):
             await gate.wait()
             processed.append(event.text)
 
-        middleware = self._middleware(max_concurrent=1, max_queue_per_user=2)
+        middleware = self._middleware(max_concurrent=1, max_queue_per_chat=2)
         await middleware(blocking_handler, make_message(1, "m1"), {"bot": bot})
         taken = await self._wait_until(lambda: middleware._queues[1].empty())
         self.assertTrue(taken)

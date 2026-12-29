@@ -6,7 +6,7 @@ from aiogram.types import BotCommand
 
 from bot.handlers import router
 from bot.history import load_history
-from bot.middleware import UserQueueMiddleware
+from bot.middleware import ChatQueueMiddleware
 from bot.stickers import load_pool
 from bot.wisdom import load_wisdom
 from orakul import storage
@@ -30,7 +30,7 @@ async def main() -> None:
     me = await bot.get_me()
     dp = Dispatcher()
     dp.message.middleware(
-        UserQueueMiddleware(
+        ChatQueueMiddleware(
             max_concurrent=config.max_concurrent_updates,
             rate_limit_seconds=config.rate_limit_seconds,
             rate_limit_burst=config.rate_limit_burst,

@@ -1,4 +1,4 @@
-"""Middleware: очередь сообщений по юзеру и токен-бакет — ничего не отбрасывается, sustained-скорость ограничена."""
+"""Middleware: очередь сообщений по чату и токен-бакет на юзера — ничего не отбрасывается, sustained-скорость ограничена."""
 import asyncio
 import logging
 import time
@@ -20,7 +20,7 @@ from orakul.prompts import SUMMARY_SYSTEM, answer_system
 
 logger = logging.getLogger(__name__)
 
-MAX_QUEUE_PER_USER = 20
+MAX_QUEUE_PER_CHAT = 20
 CACHE_HIT_INTERVAL_SECONDS = 1.0
 
 
@@ -50,13 +50,14 @@ class _TokenBucket:
         self._tokens = min(self._capacity, self._tokens + added)
 
 
-class UserQueueMiddleware(BaseMiddleware):
-    """Сообщения одного юзера обрабатываются по порядку (FIFO) и не теряются.
+class ChatQueueMiddleware(BaseMiddleware):
+    """Сообщения одного чата обрабатываются по порядку (FIFO) и не теряются;
+    разные чаты (в том числе личка и группа одного юзера) не блокируют друг друга.
 
     Токен-бакет ограничивает sustained-скорость на юзера: всплеск до
     rate_limit_burst сообщений, дальше не чаще одного в rate_limit_seconds.
     Глобальный семафор ограничивает число одновременно выполняемых обработчиков;
-    очередь на юзера ограничена — при переполнении отбрасывается самое старое.
+    очередь на чат ограничена — при переполнении отбрасывается самое старое.
     """
 
     def __init__(
@@ -64,14 +65,14 @@ class UserQueueMiddleware(BaseMiddleware):
         max_concurrent: int,
         rate_limit_seconds: float,
         rate_limit_burst: int,
-        max_queue_per_user: int = MAX_QUEUE_PER_USER,
+        max_queue_per_chat: int = MAX_QUEUE_PER_CHAT,
         cache_hit_interval: float = CACHE_HIT_INTERVAL_SECONDS,
     ):
         super().__init__()
         self._semaphore = asyncio.Semaphore(max_concurrent)
         self._rate_limit_seconds = rate_limit_seconds
         self._rate_limit_burst = rate_limit_burst
-        self._max_queue = max_queue_per_user
+        self._max_queue = max_queue_per_chat
         self._cache_hit_interval = cache_hit_interval
         self._queues: dict[int, asyncio.Queue] = {}
         self._workers: dict[int, asyncio.Task] = {}
@@ -97,10 +98,10 @@ class UserQueueMiddleware(BaseMiddleware):
         if bot is not None and self._should_send_notice(event, data) and not is_cache_hit:
             data["thinking_notice"] = await send_thinking_notice(event, bot)
 
-        queue = self._queues.setdefault(author.id, asyncio.Queue())
-        await self._drop_oldest_if_full(author.id, queue)
+        queue = self._queues.setdefault(event.chat.id, asyncio.Queue())
+        await self._drop_oldest_if_full(event.chat.id, queue)
         await queue.put((handler, event, data, time.time()))
-        self._ensure_worker(author.id, queue)
+        self._ensure_worker(event.chat.id, queue)
         return None
 
     def _should_send_notice(self, event: Message, data: dict[str, Any]) -> bool:
@@ -123,24 +124,24 @@ class UserQueueMiddleware(BaseMiddleware):
             return False
         return is_reply_to_bot(event, me_id) or is_bot_mentioned(event, me_username)
 
-    async def _drop_oldest_if_full(self, user_id: int, queue: asyncio.Queue) -> None:
+    async def _drop_oldest_if_full(self, chat_id: int, queue: asyncio.Queue) -> None:
         is_full = queue.qsize() >= self._max_queue
         if not is_full:
             return
         dropped_handler, _event, dropped_data, _queued_at = queue.get_nowait()
         logger.warning(
-            "Очередь юзера %s переполнена (%s сообщений), самое старое отброшено",
-            user_id,
+            "Очередь чата %s переполнена (%s сообщений), самое старое отброшено",
+            chat_id,
             self._max_queue,
         )
         await delete_thinking_notice(dropped_data.get("thinking_notice"))
 
-    def _ensure_worker(self, user_id: int, queue: asyncio.Queue) -> None:
-        worker = self._workers.get(user_id)
+    def _ensure_worker(self, chat_id: int, queue: asyncio.Queue) -> None:
+        worker = self._workers.get(chat_id)
         is_alive = worker is not None and not worker.done()
         if is_alive:
             return
-        self._workers[user_id] = asyncio.create_task(self._consume(user_id, queue))
+        self._workers[chat_id] = asyncio.create_task(self._consume(chat_id, queue))
 
     def _is_cache_hit(self, event: Message) -> bool:
         """Кеш-хит не ждёт токен-бакет: ответ отдаётся без модели, спамить нечем."""
@@ -196,7 +197,7 @@ class UserQueueMiddleware(BaseMiddleware):
             self._hit_buckets[event.chat.id] = bucket
         await bucket.acquire()
 
-    async def _consume(self, user_id: int, queue: asyncio.Queue) -> None:
+    async def _consume(self, chat_id: int, queue: asyncio.Queue) -> None:
         while True:
             handler, event, data, queued_at = await queue.get()
             try:
@@ -204,11 +205,11 @@ class UserQueueMiddleware(BaseMiddleware):
                 if self._is_cache_hit(event):
                     await self._acquire_chat_floor(event)
                 elif self._will_respond(event, data):
-                    await self._acquire_token(user_id)
+                    await self._acquire_token(event.from_user.id)
                 async with self._semaphore:
                     await handler(event, data)
             except Exception:
-                logger.exception("Ошибка обработки сообщения юзера %s", user_id)
+                logger.exception("Ошибка обработки сообщения из чата %s", chat_id)
             finally:
                 queue.task_done()
                 await delete_thinking_notice(data.get("thinking_notice"))
