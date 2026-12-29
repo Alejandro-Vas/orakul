@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, patch
 from starlette.testclient import TestClient
 
 from dashboard import auth
-from dashboard.app import create_app
+from dashboard.app import create_app, read_ram_usage
 from orakul import storage
 from orakul.config import Config
 
@@ -405,6 +405,40 @@ class SendTest(unittest.TestCase):
             res = client.post("/api/facts/hunt")
         self.assertEqual(res.status_code, 200)
         self.assertTrue(res.json()["started"])
+
+
+class RamUsageTest(unittest.TestCase):
+    def test_parses_meminfo(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".meminfo", delete=False) as f:
+            f.write(
+                "MemTotal:       8165608 kB\n"
+                "MemFree:         500000 kB\n"
+                "MemAvailable:   2048000 kB\n"
+                "Buffers:          10000 kB\n"
+            )
+            path = f.name
+        try:
+            usage = read_ram_usage(path)
+        finally:
+            Path(path).unlink()
+        self.assertEqual(usage["total_mb"], 8165608 // 1024)
+        self.assertEqual(usage["used_mb"], (8165608 - 2048000) // 1024)
+        self.assertAlmostEqual(usage["used_percent"], round((8165608 - 2048000) / 8165608 * 100, 1))
+
+    def test_missing_file_returns_none(self):
+        self.assertIsNone(read_ram_usage("/nonexistent/meminfo"))
+
+    def test_metrics_response_has_ram_key(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        db = str(Path(tmp.name) / "dash.db")
+        storage.init_db(db)
+        client = TestClient(create_app(make_config(db)))
+        client.post("/login", data={"password": PASSWORD})
+        with patch("dashboard.app.read_ram_usage", return_value={"total_mb": 100, "used_mb": 50, "used_percent": 50.0}):
+            res = client.get("/api/metrics")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["ram"]["used_percent"], 50.0)
 
 
 if __name__ == "__main__":

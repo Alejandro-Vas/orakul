@@ -82,7 +82,12 @@
       return ms >= 1000 ? (ms / 1000).toFixed(1) + " с" : Math.round(ms) + " мс";
     }
 
-    function renderCards(totals, latency, e2e) {
+    function fmtMb(mb) {
+      if (mb == null) return "—";
+      return mb >= 1024 ? (mb / 1024).toFixed(1) + " ГБ" : mb + " МБ";
+    }
+
+    function renderCards(totals, latency, e2e, ram) {
       const cards = [
         { label: "Сообщений", value: totals.in_count + totals.out_count },
         { label: "Вход / ответ", value: totals.in_count + " / " + totals.out_count },
@@ -93,6 +98,14 @@
         { label: "p95 ответ", value: fmtMs(latency.p95_ms) },
         { label: "Ср. до ответа", value: fmtMs(e2e.avg_ms) }
       ];
+      if (ram) {
+        cards.push({
+          label: "RAM",
+          value: fmtMb(ram.used_mb) + " / " + fmtMb(ram.total_mb) +
+            " (" + ram.used_percent + "%)",
+          danger: ram.used_percent > 90
+        });
+      }
       cardsEl.innerHTML = cards.map(function (c) {
         return '<div class="card' + (c.danger ? " danger" : "") + '">' +
           '<div class="card-value">' + esc(c.value) + "</div>" +
@@ -240,7 +253,7 @@
         const res = await fetch("/api/metrics?minutes=" + windowMinutes);
         if (res.status === 401) { location.href = "/login"; return; }
         const data = await res.json();
-        renderCards(data.totals, data.latency, data.e2e);
+        renderCards(data.totals, data.latency, data.e2e, data.ram);
         renderChart(data.timeline);
         renderLatencyChart(data.latency_timeline);
         renderLatency(data.latency, data.e2e);

@@ -46,6 +46,30 @@ def render(template_name: str) -> str:
     return (TEMPLATE_DIR / template_name).read_text(encoding="utf-8")
 
 
+def read_ram_usage(meminfo_path: str = "/proc/meminfo") -> dict | None:
+    """Загрузка системной RAM по /proc/meminfo; None, если файл недоступен."""
+    try:
+        with open(meminfo_path, encoding="utf-8") as meminfo:
+            fields = {}
+            for line in meminfo:
+                key, _, rest = line.partition(":")
+                parts = rest.split()
+                if parts:
+                    fields[key.strip()] = int(parts[0])
+    except (OSError, ValueError):
+        return None
+    total = fields.get("MemTotal")
+    available = fields.get("MemAvailable")
+    if not total or available is None:
+        return None
+    used = total - available
+    return {
+        "total_mb": total // 1024,
+        "used_mb": used // 1024,
+        "used_percent": round(used / total * 100, 1),
+    }
+
+
 def create_app(config: Config) -> FastAPI:
     app = FastAPI(title="Orakul Dashboard", docs_url=None, redoc_url=None)
     app.add_middleware(
@@ -171,7 +195,9 @@ def create_app(config: Config) -> FastAPI:
         if not is_authed(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         bounded_minutes = max(1, min(minutes, 10080))
-        return JSONResponse(storage.get_metrics(config.db_path, minutes=bounded_minutes))
+        metrics = storage.get_metrics(config.db_path, minutes=bounded_minutes)
+        metrics["ram"] = read_ram_usage()
+        return JSONResponse(metrics)
 
     @app.get("/facts", response_class=HTMLResponse)
     async def facts_page(request: Request):
