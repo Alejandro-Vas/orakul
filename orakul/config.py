@@ -23,6 +23,7 @@ class Config:
     dashboard_secret: str | None
     dashboard_host: str
     dashboard_port: int
+    extract_facts: bool = False
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -43,4 +44,6 @@ class Config:
             dashboard_secret=os.environ.get("DASHBOARD_SECRET"),
             dashboard_host=os.environ.get("DASHBOARD_HOST", "127.0.0.1"),
             dashboard_port=int(os.environ.get("DASHBOARD_PORT", "8090")),
+            extract_facts=os.environ.get("EXTRACT_FACTS", "0").strip().lower()
+            in ("1", "on", "true", "yes"),
         )

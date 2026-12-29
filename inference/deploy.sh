@@ -11,6 +11,12 @@ if ! crontab -l 2>/dev/null | grep -Fq "inference/backup.sh"; then
     echo "Cron-бэкап установлен: $CRON_LINE"
 fi
 
+HUNT_CRON_LINE="45 3 * * * $ROOT/inference/fact_hunt.sh"
+if ! crontab -l 2>/dev/null | grep -Fq "inference/fact_hunt.sh"; then
+    (crontab -l 2>/dev/null; echo "$HUNT_CRON_LINE") | crontab -
+    echo "Cron-охоты за фактами установлен: $HUNT_CRON_LINE"
+fi
+
 if [ ! -x "$ROOT/.venv/bin/python" ]; then
     python3 -m venv "$ROOT/.venv"
 fi
