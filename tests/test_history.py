@@ -1,4 +1,4 @@
-"""Тесты истории чатов: history_text и пропуск дублей в add_to_history."""
+"""Тесты истории чатов: history_text, пропуск дублей в add_to_history и отбор по вопросу."""
 import tempfile
 import unittest
 from collections import deque
@@ -6,7 +6,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from bot import history
-from bot.history import CHAT_HISTORY, HISTORY_LIMIT, add_to_history, history_text
+from bot.history import (
+    CHAT_HISTORY,
+    HISTORY_LIMIT,
+    add_to_history,
+    history_text,
+    relevant_history,
+)
 
 
 def make_message(text, full_name="Вася", chat_id=7):
@@ -88,6 +94,54 @@ class AddToHistoryTest(unittest.TestCase):
         add_to_history(make_message("привет"))
         leftovers = [p for p in Path(self.tmp.name).iterdir() if p.name.endswith(".tmp")]
         self.assertEqual(leftovers, [])
+
+
+class RelevantHistoryTest(unittest.TestCase):
+    def setUp(self):
+        CHAT_HISTORY.clear()
+
+    def tearDown(self):
+        CHAT_HISTORY.clear()
+
+    def test_picks_matching_lines_with_neighbors(self):
+        CHAT_HISTORY[7] = deque([
+            "Леха: привет",
+            "Аня: привет",
+            "Серёга: стейджинг опять упал",
+            "Леха: опять?",
+            "Серёга: кривой скрипт",
+            "Аня: ок",
+            "Леха: всем пока",
+        ], maxlen=HISTORY_LIMIT)
+        fragment = relevant_history(7, "что было со стейджингом")
+        self.assertIsNotNone(fragment)
+        self.assertIn("стейджинг опять упал", fragment)
+        self.assertIn("кривой скрипт", fragment)
+        self.assertIn("привет", fragment)
+        self.assertNotIn("всем пока", fragment)
+
+    def test_morphology_prefix_match(self):
+        CHAT_HISTORY[7] = deque(["Вася: починил скрипт"], maxlen=HISTORY_LIMIT)
+        fragment = relevant_history(7, "что сделали со скриптом")
+        self.assertIn("починил скрипт", fragment)
+
+    def test_no_matches_falls_back_to_recent(self):
+        CHAT_HISTORY[7] = deque([f"msg{i}" for i in range(20)], maxlen=HISTORY_LIMIT)
+        fragment = relevant_history(7, "котики")
+        self.assertEqual(fragment, "\n".join(f"msg{i}" for i in range(5, 20)))
+
+    def test_missing_chat_returns_none(self):
+        self.assertIsNone(relevant_history(999, "что обсудили"))
+
+    def test_caps_to_max_chars(self):
+        CHAT_HISTORY[7] = deque(["x" * 100] * 50, maxlen=HISTORY_LIMIT)
+        original = history.ASK_MAX_CHARS
+        history.ASK_MAX_CHARS = 250
+        try:
+            fragment = relevant_history(7, "котики")
+        finally:
+            history.ASK_MAX_CHARS = original
+        self.assertLessEqual(len(fragment), 250)
 
 
 if __name__ == "__main__":

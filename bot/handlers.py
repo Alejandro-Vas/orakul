@@ -14,7 +14,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 from bot.cache import ResponseCache
 from bot.formatting import clean_answer, split_for_telegram
 from bot.gating import is_bot_mentioned, is_reply_to_bot
-from bot.history import add_to_history, history_count, history_text
+from bot.history import add_to_history, history_count, history_text, relevant_history
 from bot.intents import detect_intents, extract_fact, wants_reflection
 from bot.stickers import add_sticker, pack_sticker_ids, random_sticker
 from bot.wisdom import (
@@ -28,7 +28,7 @@ from bot.wisdom import (
 from orakul import storage
 from orakul.config import Config
 from orakul.llm import LLMClient, LLMError
-from orakul.prompts import PREDICT_SYSTEM, REFLECT_SYSTEM, SUMMARY_SYSTEM, answer_system
+from orakul.prompts import ASK_SYSTEM, PREDICT_SYSTEM, REFLECT_SYSTEM, SUMMARY_SYSTEM, answer_system
 
 router = Router()
 
@@ -89,6 +89,7 @@ HELP_TEXT = (
     "— 🧠 /facts — что я о тебе помню; /forget — стереть всё;\n"
     "— 🔮 /predict — ироничный прогноз на день;\n"
     "— 🤔 /think <вопрос> — размышлю вслух и отвечу по сути;\n"
+    "— 🔎 /ask <вопрос> — отвечу по истории этого чата;\n"
     "— 💬 в личке просто напиши вопрос — отвечу по делу.\n\n"
     "👥 В группе коплю историю; отвечаю, если меня упомянули или ответили на моё сообщение."
 )
@@ -800,6 +801,38 @@ async def on_think(
         question,
         queued_at=queued_at,
         temperature=max(temperature, 0.5),
+        thinking_notice=thinking_notice,
+    )
+
+
+@router.message(Command("ask", "спроси"))
+async def on_ask(
+    message: Message,
+    llm: LLMClient,
+    config: Config,
+    queued_at: float | None = None,
+    thinking_notice: Message | None = None,
+) -> None:
+    """Команда /ask <вопрос>: отвечает на вопрос по истории этого чата."""
+    log_message_event(message, config, "in", message.text or "")
+    _, _, args = (message.text or "").partition(" ")
+    question = args.strip()
+    if not question:
+        await message.answer("🤔 Что спросить? Формат: /ask <вопрос>.")
+        return
+    fragment = relevant_history(message.chat.id, question)
+    if fragment is None:
+        await message.answer(
+            "🤔 В этом чате истории пока нет — я начну копить её с новых сообщений."
+        )
+        return
+    await ask_llm(
+        message,
+        llm,
+        config,
+        ASK_SYSTEM,
+        f"Фрагмент переписки:\n{fragment}\n\nВопрос: {question}",
+        queued_at=queued_at,
         thinking_notice=thinking_notice,
     )
 
