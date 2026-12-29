@@ -407,6 +407,25 @@ def clear_user_facts(db_path: str, user_id: int) -> int:
         conn.close()
 
 
+def add_game_point(db_path: str, *, game: str, key: str, points: int = 1) -> int:
+    """Начисляет очки в игровой зачётной книжке (game, key); возвращает новый итог."""
+    conn = connect(db_path)
+    try:
+        conn.execute(
+            "INSERT INTO game_scores (game, key, points) VALUES (?, ?, ?) "
+            "ON CONFLICT(game, key) DO UPDATE SET points = points + excluded.points",
+            (game, key, points),
+        )
+        conn.commit()
+        row = conn.execute(
+            "SELECT points FROM game_scores WHERE game = ? AND key = ?",
+            (game, key),
+        ).fetchone()
+        return int(row["points"])
+    finally:
+        conn.close()
+
+
 def add_feedback(
     db_path: str,
     *,

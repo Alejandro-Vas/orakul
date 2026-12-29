@@ -15,7 +15,20 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 from bot.cache import ResponseCache
 from bot.formatting import clean_answer, split_for_telegram
 from bot.gating import is_bot_mentioned, is_reply_to_bot
-from bot.history import add_to_history, history_count, history_text, relevant_history
+from bot.games import (
+    ACTIVE_GAMES,
+    DUEL_TOPICS,
+    ActiveDuel,
+    WhoQuestion,
+    build_who_question,
+)
+from bot.history import (
+    add_to_history,
+    author_history,
+    history_count,
+    history_text,
+    relevant_history,
+)
 from bot.intents import detect_intents, extract_fact, wants_reflection
 from bot.stickers import add_sticker, pack_sticker_ids, random_sticker
 from bot.wisdom import (
@@ -29,7 +42,16 @@ from bot.wisdom import (
 from orakul import storage
 from orakul.config import Config
 from orakul.llm import LLMClient, LLMError
-from orakul.prompts import ASK_SYSTEM, PREDICT_SYSTEM, REFLECT_SYSTEM, SUMMARY_SYSTEM, answer_system
+from orakul.prompts import (
+    ASK_SYSTEM,
+    DUEL_PERSONAS,
+    DUEL_SYSTEM,
+    PREDICT_SYSTEM,
+    REFLECT_SYSTEM,
+    ROAST_SYSTEM,
+    SUMMARY_SYSTEM,
+    answer_system,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +65,7 @@ STREAM_EDIT_INTERVAL = 1.5
 CHAT_ACTION_INTERVAL = 4.0
 STREAM_PLACEHOLDER = "🔮 Формулирую ответ…"
 FEEDBACK_RATINGS = ("up", "down")
+ROAST_MATERIAL_LIMIT = 20
 
 _CONTEXT_MARKERS = frozenset((
     "это", "этом", "этой", "этих", "этот", "эта", "эти",
@@ -93,6 +116,7 @@ HELP_TEXT = (
     "— 🔮 /predict — ироничный прогноз на день;\n"
     "— 🤔 /think <вопрос> — размышлю вслух и отвечу по сути;\n"
     "— 🔎 /ask <вопрос> — отвечу по истории этого чата;\n"
+    "— 🎮 /games — игры: «кто это сказал?», roast и баттл Оракулов;\n"
     "— 💬 в личке просто напиши вопрос — отвечу по делу.\n\n"
     "👥 В группе коплю историю; отвечаю, если меня упомянули или ответили на моё сообщение."
 )
@@ -848,6 +872,219 @@ async def on_ask(
         queued_at=queued_at,
         thinking_notice=thinking_notice,
     )
+
+
+def games_keyboard() -> InlineKeyboardMarkup:
+    """Меню /games: по одной игре в строке."""
+    rows = [
+        [InlineKeyboardButton(text="🕵️ Кто это сказал?", callback_data="game:who")],
+        [InlineKeyboardButton(text="🔥 RoastMe", callback_data="game:roast")],
+        [InlineKeyboardButton(text="⚔️ Баттл Оракулов", callback_data="game:duel")],
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+@router.message(Command("games", "игры"))
+async def on_games(message: Message, config: Config) -> None:
+    """Команда /games: меню игр — угадайка, roast и баттл."""
+    log_message_event(message, config, "in", message.text or "")
+    await message.answer("🎮 Игры Оракула. Выбирай:", reply_markup=games_keyboard())
+
+
+def who_keyboard(question: WhoQuestion) -> InlineKeyboardMarkup:
+    """Кнопки вариантов угадки: по имени в строке."""
+    rows = [
+        [InlineKeyboardButton(text=name, callback_data=f"who:{index}")]
+        for index, name in enumerate(question.options)
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+@router.callback_query(F.data == "game:who")
+async def on_who_start(callback: CallbackQuery, config: Config) -> None:
+    """Кнопка угадки: вопрос из истории чата с кнопками-именами."""
+    message = callback.message
+    if message is None:
+        await callback.answer()
+        return
+    question = build_who_question(message.chat.id)
+    if question is None:
+        await callback.answer(
+            "Пока не из чего угадывать: в чате мало истории или писал один автор"
+        )
+        return
+    ACTIVE_GAMES[message.chat.id] = question
+    await callback.answer()
+    await message.edit_text(
+        f"🕵️ Кто это сказал?\n\n«{question.text}»\n\nВыбирай автора:",
+        reply_markup=who_keyboard(question),
+    )
+
+
+@router.callback_query(F.data.startswith("who:"))
+async def on_who_vote(callback: CallbackQuery, config: Config) -> None:
+    """Голос угадки: проверяет автора, начисляет очко верному тапавшему и раскрывает ответ."""
+    message = callback.message
+    author = callback.from_user
+    question = ACTIVE_GAMES.get(message.chat.id) if message is not None else None
+    if not isinstance(question, WhoQuestion) or author is None:
+        await callback.answer("Вопрос устарел — вызови /games заново")
+        return
+    index_text = (callback.data or "").partition(":")[2]
+    if not index_text.isdigit() or int(index_text) >= len(question.options):
+        await callback.answer()
+        return
+    chosen = question.options[int(index_text)]
+    correct = chosen == question.author
+    ACTIVE_GAMES.pop(message.chat.id, None)
+    if correct:
+        total = storage.add_game_point(config.db_path, game="who", key=str(author.id))
+        await callback.answer(f"Верно! Твой счёт: {total}")
+        result = f"✅ Верно! Это «{question.author}»."
+    else:
+        await callback.answer(f"Мимо! Автор — «{question.author}»")
+        result = f"❌ Мимо! Это был «{question.author}»."
+    try:
+        await message.edit_text(f"{result}\n\n«{question.text}»", reply_markup=None)
+    except TelegramAPIError:
+        pass
+
+
+@router.callback_query(F.data == "game:roast")
+async def on_roast(
+    callback: CallbackQuery, llm: LLMClient, config: Config, me_id: int
+) -> None:
+    """Кнопка RoastMe: жжёт тапавшего по фактам и истории; ответ на сообщение — автор сообщения."""
+    message = callback.message
+    if message is None:
+        await callback.answer()
+        return
+    replied = message.reply_to_message
+    target = replied.from_user if replied is not None else None
+    if target is None or target.id == me_id:
+        target = callback.from_user
+    facts = storage.get_user_facts(config.db_path, target.id)
+    material = author_history(
+        message.chat.id, target.full_name, ROAST_MATERIAL_LIMIT
+    )
+    if not facts and material is None:
+        await callback.answer(
+            "Жечь некого: ни фактов, ни сообщений в этой истории нет"
+        )
+        return
+    await callback.answer("Разжигаю пламя…")
+    await ask_llm(
+        message,
+        llm,
+        config,
+        ROAST_SYSTEM + facts_block(facts),
+        "Сожги этого собеседника."
+        if material is None
+        else f"Сообщения жертвы:\n{material}",
+        temperature=0.8,
+    )
+
+
+async def _duel_argument(
+    llm: LLMClient, persona: tuple[str, str], topic: str
+) -> str | None:
+    """Реплика персоны в баттле: чистый инференс без стриминга; None при ошибке модели."""
+    name, style = persona
+    try:
+        raw = await llm.chat(
+            messages=[
+                {"role": "system", "content": DUEL_SYSTEM.format(persona=f"{name}. {style}")},
+                {"role": "user", "content": f"Тема баттла: {topic}"},
+            ],
+            temperature=0.8,
+        )
+    except LLMError:
+        return None
+    return clean_answer(raw)
+
+
+def _duel_message_text(duel: ActiveDuel) -> str:
+    """Полный текст баттла: тема и аргументы обеих персон."""
+    return (
+        f"⚔️ Баттл: «{duel.topic}»\n\n"
+        f"🎭 {duel.persona_a[0]}: {duel.argument_a}\n\n"
+        f"🎭 {duel.persona_b[0]}: {duel.argument_b}"
+    )
+
+
+def duel_vote_keyboard() -> InlineKeyboardMarkup:
+    """Кнопки голосования баттла: за каждую персону своя."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="⚔️ Левая", callback_data="vote:a"),
+                InlineKeyboardButton(text="⚔️ Правая", callback_data="vote:b"),
+            ]
+        ]
+    )
+
+
+@router.callback_query(F.data == "game:duel")
+async def on_duel_start(
+    callback: CallbackQuery, llm: LLMClient, config: Config
+) -> None:
+    """Кнопка баттла: две разные персоны спорят на случайную тему, зрители голосуют."""
+    message = callback.message
+    if message is None:
+        await callback.answer()
+        return
+    persona_a, persona_b = random.sample(DUEL_PERSONAS, 2)
+    duel = ActiveDuel(topic=random.choice(DUEL_TOPICS), persona_a=persona_a, persona_b=persona_b)
+    ACTIVE_GAMES[message.chat.id] = duel
+    await callback.answer("Персоны заклинаются…")
+    try:
+        await message.edit_text(
+            f"⚔️ Баттл на тему: «{duel.topic}». Персоны выходят на арену…"
+        )
+    except TelegramAPIError:
+        pass
+    duel.argument_a = await _duel_argument(llm, duel.persona_a, duel.topic)
+    if duel.argument_a is not None:
+        duel.argument_b = await _duel_argument(llm, duel.persona_b, duel.topic)
+    if duel.argument_a is None or duel.argument_b is None:
+        ACTIVE_GAMES.pop(message.chat.id, None)
+        await send_long(message, "⚡ Модель не вытянула баттл — звёзды были занятые.")
+        return
+    await _answer_chunk(
+        message,
+        f"{_duel_message_text(duel)}\n\nКто убедительнее?",
+        reply_markup=duel_vote_keyboard(),
+    )
+
+
+@router.callback_query(F.data.startswith("vote:"))
+async def on_duel_vote(callback: CallbackQuery, config: Config) -> None:
+    """Голос за персону в баттле: один голос на юзера, победы персон копятся в зачётке."""
+    message = callback.message
+    author = callback.from_user
+    duel = ACTIVE_GAMES.get(message.chat.id) if message is not None else None
+    if not isinstance(duel, ActiveDuel) or author is None or message is None:
+        await callback.answer("Баттл уже завершился — вызови /games заново")
+        return
+    side = (callback.data or "").partition(":")[2]
+    if side not in ("a", "b"):
+        await callback.answer()
+        return
+    if author.id in duel.voted:
+        await callback.answer("Ты уже голосовал в этом баттле")
+        return
+    duel.voted.add(author.id)
+    winner = duel.persona_a if side == "a" else duel.persona_b
+    total = storage.add_game_point(config.db_path, game="duel", key=winner[0])
+    await callback.answer(f"Народ выбрал: {winner[0]}")
+    try:
+        await message.edit_text(
+            f"{_duel_message_text(duel)}\n\n🏆 Народная победа: {winner[0]} "
+            f"(побед в зачётке: {total}).",
+            reply_markup=None,
+        )
+    except TelegramAPIError:
+        pass
 
 
 @router.message(F.text & ~F.text.startswith("/"))

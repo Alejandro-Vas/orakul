@@ -81,6 +81,19 @@ def history_count(chat_id: int, limit: int) -> int:
     return min(limit, len(lines))
 
 
+def author_history(chat_id: int, full_name: str, limit: int) -> str | None:
+    """Сообщения автора в истории чата (текст без имени), последние limit по времени.
+    None, если в истории нет сообщений этого автора."""
+    lines = CHAT_HISTORY.get(chat_id)
+    if not lines:
+        return None
+    prefix = f"{full_name}:"
+    picked = [line[len(prefix):] for line in lines if line.startswith(prefix)]
+    if not picked:
+        return None
+    return "\n".join(picked[-limit:])
+
+
 def _normalize_words(text: str) -> set[str]:
     """lower + ё→е, только слова."""
     return set(re.findall(r"[а-яa-z]+", text.lower().replace("ё", "е")))
