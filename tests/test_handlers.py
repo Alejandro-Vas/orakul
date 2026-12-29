@@ -2,17 +2,15 @@
 import unittest
 from types import SimpleNamespace
 
-from bot.handlers import (
+from bot.handlers import SUM_MAX, parse_sum_command
+from bot.telegram_ui import feedback_keyboard, parse_feedback_data
+from bot.text_utils import (
     MAX_FACTS_IN_PROMPT,
-    SUM_MAX,
     SUMMARY_INTROS,
-    _facts_word,
-    _messages_word,
-    _parse_feedback_data,
-    _summary_prefix,
     facts_block,
-    feedback_keyboard,
-    parse_sum_command,
+    facts_word,
+    messages_word,
+    summary_prefix,
 )
 
 
@@ -45,49 +43,49 @@ class ParseSumCommandTest(unittest.TestCase):
 
 class SummaryIntroTest(unittest.TestCase):
     def test_plural_one(self):
-        self.assertEqual(_messages_word(1), "сообщение")
-        self.assertEqual(_messages_word(21), "сообщение")
-        self.assertEqual(_messages_word(101), "сообщение")
+        self.assertEqual(messages_word(1), "сообщение")
+        self.assertEqual(messages_word(21), "сообщение")
+        self.assertEqual(messages_word(101), "сообщение")
 
     def test_plural_few(self):
-        self.assertEqual(_messages_word(2), "сообщения")
-        self.assertEqual(_messages_word(3), "сообщения")
-        self.assertEqual(_messages_word(121), "сообщение")
+        self.assertEqual(messages_word(2), "сообщения")
+        self.assertEqual(messages_word(3), "сообщения")
+        self.assertEqual(messages_word(121), "сообщение")
 
     def test_plural_many(self):
-        self.assertEqual(_messages_word(0), "сообщений")
-        self.assertEqual(_messages_word(5), "сообщений")
-        self.assertEqual(_messages_word(11), "сообщений")
-        self.assertEqual(_messages_word(100), "сообщений")
+        self.assertEqual(messages_word(0), "сообщений")
+        self.assertEqual(messages_word(5), "сообщений")
+        self.assertEqual(messages_word(11), "сообщений")
+        self.assertEqual(messages_word(100), "сообщений")
 
     def test_prefix_without_count_is_empty(self):
-        self.assertEqual(_summary_prefix(None), "")
+        self.assertEqual(summary_prefix(None), "")
 
     def test_prefix_signals_summary_and_count(self):
         for count in (1, 3, 42, 100):
-            prefix = _summary_prefix(count)
+            prefix = summary_prefix(count)
             intro = next(i for i in SUMMARY_INTROS if prefix.startswith(i))
-            self.assertIn(f"{count} {_messages_word(count)}:", prefix)
+            self.assertIn(f"{count} {messages_word(count)}:", prefix)
             self.assertTrue(prefix.endswith(":\n\n"))
             self.assertIn(intro, SUMMARY_INTROS)
 
 
 class FactsWordTest(unittest.TestCase):
     def test_plural_one(self):
-        self.assertEqual(_facts_word(1), "факт")
-        self.assertEqual(_facts_word(21), "факт")
-        self.assertEqual(_facts_word(101), "факт")
+        self.assertEqual(facts_word(1), "факт")
+        self.assertEqual(facts_word(21), "факт")
+        self.assertEqual(facts_word(101), "факт")
 
     def test_plural_few(self):
-        self.assertEqual(_facts_word(2), "факта")
-        self.assertEqual(_facts_word(3), "факта")
-        self.assertEqual(_facts_word(122), "факта")
+        self.assertEqual(facts_word(2), "факта")
+        self.assertEqual(facts_word(3), "факта")
+        self.assertEqual(facts_word(122), "факта")
 
     def test_plural_many(self):
-        self.assertEqual(_facts_word(0), "фактов")
-        self.assertEqual(_facts_word(5), "фактов")
-        self.assertEqual(_facts_word(11), "фактов")
-        self.assertEqual(_facts_word(111), "фактов")
+        self.assertEqual(facts_word(0), "фактов")
+        self.assertEqual(facts_word(5), "фактов")
+        self.assertEqual(facts_word(11), "фактов")
+        self.assertEqual(facts_word(111), "фактов")
 
 
 class FactsBlockTest(unittest.TestCase):
@@ -109,13 +107,13 @@ class FactsBlockTest(unittest.TestCase):
 
 class FeedbackDataTest(unittest.TestCase):
     def test_parses_valid_data(self):
-        self.assertEqual(_parse_feedback_data("fb:up:123"), ("up", 123))
-        self.assertEqual(_parse_feedback_data("fb:down:7"), ("down", 7))
+        self.assertEqual(parse_feedback_data("fb:up:123"), ("up", 123))
+        self.assertEqual(parse_feedback_data("fb:down:7"), ("down", 7))
 
     def test_rejects_broken_data(self):
         broken = ("fb:sideways:1", "fb:up:abc", "up:123", "fb:up", "fb:up:1:2", "", "fb::5")
         for data in broken:
-            self.assertIsNone(_parse_feedback_data(data))
+            self.assertIsNone(parse_feedback_data(data))
 
 
 class FeedbackKeyboardTest(unittest.TestCase):

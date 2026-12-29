@@ -8,13 +8,10 @@ from typing import Any
 from aiogram import BaseMiddleware
 from aiogram.types import Message, TelegramObject
 
+from bot.answer_flow import RESPONSE_CACHE
 from bot.gating import is_bot_mentioned, is_reply_to_bot
-from bot.handlers import (
-    RESPONSE_CACHE,
-    delete_thinking_notice,
-    parse_sum_command,
-    send_thinking_notice,
-)
+from bot.handlers import parse_sum_command
+from bot.telegram_ui import delete_thinking_notice, send_thinking_notice
 from bot.wisdom import apply_wisdom
 from orakul.prompts import SUMMARY_SYSTEM, answer_system
 

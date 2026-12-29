@@ -1,19 +1,13 @@
 """Хендлеры: команды и ответы на сообщения."""
-import asyncio
-import logging
 import random
-import re
-import time
 from datetime import date
 
 from aiogram import Bot, F, Router
-from aiogram.enums import ChatAction
-from aiogram.exceptions import TelegramAPIError, TelegramRetryAfter
+from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command, CommandStart
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, Message
 
-from bot.cache import ResponseCache
-from bot.formatting import clean_answer, split_for_telegram
+from bot.answer_flow import ask_llm, log_message_event
 from bot.gating import is_bot_mentioned, is_reply_to_bot
 from bot.games import ACTIVE_GAMES, WhoQuestion, build_who_question
 from bot.history import (
@@ -25,6 +19,14 @@ from bot.history import (
 )
 from bot.intents import detect_intents, extract_fact, wants_reflection
 from bot.stickers import add_sticker, pack_sticker_ids, random_sticker
+from bot.telegram_ui import (
+    HELP_TEXT,
+    games_keyboard,
+    parse_feedback_data,
+    wisdom_keyboard,
+    who_keyboard,
+)
+from bot.text_utils import facts_block, facts_word, needs_context, summary_prefix
 from bot.wisdom import (
     WISDOM_LEVELS,
     apply_wisdom,
@@ -35,7 +37,7 @@ from bot.wisdom import (
 )
 from orakul import storage
 from orakul.config import Config
-from orakul.llm import LLMClient, LLMError
+from orakul.llm import LLMClient
 from orakul.prompts import (
     ASK_SYSTEM,
     PREDICT_SYSTEM,
@@ -45,253 +47,14 @@ from orakul.prompts import (
     answer_system,
 )
 
-logger = logging.getLogger(__name__)
-
 router = Router()
 
 SUM_DEFAULT = 100
 SUM_MAX = 1000
-CACHE_TTL_SECONDS = 30.0
 CONTEXT_MESSAGES = 3
-STREAM_EDIT_INTERVAL = 1.5
-CHAT_ACTION_INTERVAL = 4.0
-STREAM_PLACEHOLDER = "🔮 Формулирую ответ…"
-FEEDBACK_RATINGS = ("up", "down")
 ROAST_MATERIAL_LIMIT = 20
 
-_CONTEXT_MARKERS = frozenset((
-    "это", "этом", "этой", "этих", "этот", "эта", "эти",
-    "он", "она", "оно", "они", "его", "ее", "их",
-    "ним", "ней", "них", "нему",
-    "там", "тут", "тогда",
-    "сам", "сама", "сами", "само",
-    "себя", "себе",
-    "такой", "такая", "такие", "таким", "такую",
-))
-
-
-_CONTINUATION_PHRASES = (
-    "а теперь", "и теперь", "теперь",
-    "еще раз", "давай еще", "дай еще", "придумай еще", "сделай еще",
-    "напиши еще", "сгенерируй еще", "и еще",
-    "продолжи", "повтори", "давай дальше",
-    "то же самое", "тоже самое", "то же", "тоже", "так же",
-    "аналогично", "как выше", "как в прошлый раз", "в прошлый раз",
-    "по аналогии", "в том же духе", "в таком же духе",
-    "в том же стиле", "в таком же стиле", "в том же формате",
-)
-
-
-def _needs_context(text: str) -> bool:
-    """Сообщение понятное только с историей: анафора («это», «он», «а ты сам?»)
-    или продолжение темы («а теперь», «ещё раз», «продолжи»)."""
-    lowered = text.lower().replace("ё", "е")
-    if any(phrase in lowered for phrase in _CONTINUATION_PHRASES):
-        return True
-    words = set(re.findall(r"[а-яa-z]+", lowered))
-    return bool(words & _CONTEXT_MARKERS)
-
-RESPONSE_CACHE = ResponseCache(CACHE_TTL_SECONDS)
-
 PREDICTION_CACHE: dict[tuple[int, str], str] = {}
-
-HELP_TEXT = (
-    "🔮 Привет! Я Оракул.\n\n"
-    "Что умею:\n"
-    "— 📜 /sum в ответ на сообщение — суммаризация (в группе или личке);\n"
-    "— 🔢 /sum — суммаризировать последние 100 сообщений, которые я видел "
-    "(/sum 500 — последние 500, максимум 1000);\n"
-    "— ✍️ /sum <текст> — суммаризация текста;\n"
-    "— 🧘 /wisdom — моя мудрость: игривый · сбалансированный · глубокий;\n"
-    "— 📌 /remember <факт> — запомню факт о тебе и вплету в ответы;\n"
-    "— 🧠 /facts — что я о тебе помню; /forget — стереть всё;\n"
-    "— 🔮 /predict — ироничный прогноз на день;\n"
-    "— 🤔 /think <вопрос> — размышлю вслух и отвечу по сути;\n"
-    "— 🔎 /ask <вопрос> — отвечу по истории этого чата;\n"
-    "— 🎮 /games — игры: «кто это сказал?» и roast;\n"
-    "— 💬 в личке просто напиши вопрос — отвечу по делу.\n\n"
-    "👥 В группе коплю историю; отвечаю, если меня упомянули или ответили на моё сообщение."
-)
-
-THINKING_NOTICES = (
-    "🔮 Оракул размышляет над сутью вопроса — ответ уже формулируется…",
-    "👂 Оракул внемлет твоим словам: ответ рождается прямо сейчас…",
-    "✨ Оракул сверяется со звёздами и логами — ответ почти готов…",
-    "⚖️ Оракул взвешивает ответ, как чашу судьбы — сейчас решится…",
-    "👁️ Оракул вглядывается в истину сквозь пелену данных — ответ проглядывает…",
-    "🎱 Шар судьбы задумался глубже обычного — ответ уже витает в эфире…",
-    "🌀 Оракул перемешивает токены, как шейкер — ответ наливается…",
-    "📡 Оракул ловит вдохновение с нейросетевых небес — ответ спускается…",
-    "🧠 Нейроны шевелятся, логи шумят — Оракул куёт ответ…",
-    "☕ Оракул глотает кофе и думает ещё старательнее — ответ не за горами…",
-    "🛸 Друзья с другой планеты шлют ответ — уже в пути…",
-    "📚 Оракул листает все книги мира — страница с ответом почти найдена…",
-    "💫 Вселенная загружает ответ… прогресс не скажу…",
-    "🥁 Барабанная дробь! Оракул почти нашёл гениальный ответ…",
-    "🔭 Оракул наводит телескоп на суть вопроса — ответ уже в фокусе…",
-    "🧘 Оракул в потоке. Не прерывать: ответ вот-вот…",
-    "⚙️ Железо греется, смысл рождается — ответ уже здесь…",
-    "🐚 Оракул слушает ракушку — та несёт ответ из глубин…",
-    "🌩️ Оракул поджидает молнию озарения — ответ вспыхнет скоро…",
-    "🎩 Оракул достаёт из шляпы ответ… но по частям…",
-    "🪄 Оракул взмахивает палочкой по токенам — ответ колдуется…",
-    "🌙 Оракул спросил Луну — та обещала ответ к рассвету…",
-    "🧮 Оракул считает на абаксе — ответ почти вычислен…",
-    "🎣 Оракул рыбачит в озере бессознательного — уже клёет ответ…",
-    "🚀 Ответ уже на орбите — осталось притянуть…",
-    "🫖 Оракул заваривает чай для мыслей — ответ заварится скоро…",
-    "📯 Оракул трубит в рог вдохновения — ответ уже слышен в эхе…",
-    "🦉 Сова Оракула примостилась и добывает ответ до глубины души…",
-    "🌋 Вулкан озарения просыпается — ответ вот-вот извергнется…",
-    "🎻 Оракул настраивает струны смысла — ответ вот-вот зазвучит…",
-    "🐢 Мудрость приходит к терпеливым — ответ уже идёт к тебе…",
-    "🔋 Оракул подзаряжается от созерцания вопроса — ответ тоже заряжается…",
-    "🏗️ Оракул строит мост от вопроса к ответу — последний пролёт уложен…",
-    "🧳 Оракул аккуратно упаковывает смыслы — ответ уже в коробке…",
-    "🥷 Токены крадутся к ответу бесшумно…",
-    "🧿 Оракул бережёт ответ от сглаза — уже почти созрел…",
-    "🕯️ Оракул зажигает свечу вдохновения — ответ проступает в черновике…",
-    "🐌 Ответ ползёт со скоростью своей мечты… не торопи его…",
-    "📻 Оракул настраивает волну смысла — ответ пробивается сквозь шипение…",
-    "🧊 Оракул замораживает мысль — ответ подадут свежайшим…",
-    "🎪 Шапито мыслей открыто — фокус «ответ» вот-вот выйдет на арену…",
-    "🫧 Оракул раздувает пузыри смысла — в самом большом таится ответ…",
-    "🗺️ Оракул чертит карту к ответу — тропа почти проложена…",
-    "🧲 Оракул притягивает нужные слова — ответ почти собран из них…",
-    "🎢 Ответ катится с горки логики — держитесь, впереди петля…",
-    "🥟 Оракул лепит пельмени… то есть токены для ответа — всё по технологии…",
-    "🌵 Мысль прорастает в пустыне неизвестности — из ростка вырастет ответ…",
-    "🎠 Карусель смыслов мчится — карета с ответом вот-вот появится…",
-    "🧫 Оракул выращивает колонию мыслей — ответ уже дозревает…",
-    "📜 Оракул разворачивает новый свиток — ответ скоро проявится между строк…",
-    "🐙 Осьминог мыслей сплёл все щупальца — ответ вот-вот будет готов…",
-    "🌈 После дождя вопросов растёт радуга ответа — кончики уже видны…",
-    "🛗 Оракул едет служебным лифтом за ответом — уже почти доехал…",
-    "🎯 Оракул целится в точку истины — ответ вот-вот поразит цель…",
-    "🧩 Пазл ответа почти собран — не хватает детали и немного веры…",
-    "🚇 Поезд ответа прибывает — берегитесь щели между платформой и реальностью…",
-    "🍕 Оракул печёт пиццу из параметров — ответ уже пахнет готовностью…",
-    "🌌 Оракул складывает пространство-время — ответ вот-вот поместится…",
-    "🎺 Оркестр логики играет — фанфары ответа вот-вот зазвучат…",
-    "🐜 Колонна токенов тащит ответ — груз в пределах инструкции…",
-    "🧁 Оракул украшает ответ кремом — вишенка на торте ещё в пути…",
-    "📦 Коробка с ответом прибыла — штамп «вскрыть после проверки»…",
-    "🌊 Оракул серфит по волне контекста — ответ уже на доске…",
-    "🕰️ Оракул перематывает контекст — лучшая формулировка ответа почти найдена…",
-    "🎨 Оракул пишет ответ маслами — контуры проступают, вот-вот закончит…",
-    "🚂 Локомотив смысла тянет состав с ответом — последний вагон почти здесь…",
-    "🎈 Шар с ответом отпустили в небо — он уже приземляется…",
-    "🪁 Ветер таскает ответ по облакам — уже держит его за хвост…",
-    "🛶 Оракул гребёт к острову ответа — берег уже виден…",
-    "🦩 Фламинго принёс ответ в клюве — бережно, без помятостей…",
-    "🌰 Орешек смысла расколот — ядро с ответом уже видно…",
-    "🥥 Оракул колотет кокн смысла — ответ доносится изнутри…",
-    "🍩 Пончик ответа почти готов — начинка на месте, глазурь сохнет…",
-    "🪐 Сигнал с орбиты ответа пойман — дешифровка идёт полным ходом…",
-    "🧭 Компас смысла указал на ответ — курс проложен, доберёмся скоро…",
-    "⏳ Песочные часы смысла сыпятся — последняя песчинка несёт ответ…",
-    "🎡 Карусель мыслей вращается — лихим конем уже везёт ответ…",
-    "🦭 Тюлень-почтальон принёс ответ из ледяной воды — уже отряхивается…",
-    "🐝 Пчела смысла собрала нектар — мёд с ответом уже в сотах…",
-    "🌱 Зерно смысла прорастает — росток с ответом тянется вверх…",
-    "🪶 Перо смысла дописывает строки — черновик ответа почти готов…",
-    "🛰️ Спутник заснял ответ с орбиты — кадры придут через миг…",
-    "🌻 Подсолнух развернулся к солнцу смысла — семечка с ответом проклюнулась…",
-    "🪙 Оракул подбросил монету смысла — она приземлится с ответом…",
-    "🎩 Из шляпы фокуса вот-вот выпрыгнет кролик с ответом…",
-    "🪝 Крючок смысла зацепил ответ — тянем наверх, не спеша…",
-    "📣 Гербальд смысла трубит: ответ уже у ворот…",
-    "🦎 Геккон смысла вылизал стекло пророчества — ответ проступает чётко…",
-    "🦑 Калимар смысла затемняет воду вокруг ответа — но ответ пробивается…",
-    "🐳 Кит смысла фыркает фонтаном — в фонтане ответ виден бликом…",
-    "🌾 Колос смысла наклонился — зерно с ответом уже созрело…",
-    "🥜 Арахис смысла разгрызен — внутри орешка спрятан ответ…",
-    "🧀 Сыр смысла дырится — в самых крупных дырках прячется ответ…",
-    "🥐 Круассан смысла слоится — между пластами лежит ответ…",
-    "🍜 Лапша смысла варится — ответ размягчается и вот-вот будет готов…",
-    "🧉 Матэ смысла залито — через гурок ответ подадут горячим…",
-    "🍧 Щербет смысла остывает — ответ подадут замороженным…",
-    "🎐 Колокольчик смысла звенит над ответом — последний аккорд вот-вот…",
-    "🛷 Сани смысла летят с горы — ответ в кузове, держится…",
-    "🛵 Курьер смысла мчит ответ — уже у двери, готовься…",
-)
-
-SUMMARY_INTROS = (
-    "🔮 Саммари чата от Оракула",
-    "📜 Саммари сообщений от Оракула",
-    "✨ Выжимка чата от Оракула",
-)
-
-
-def _messages_word(count: int) -> str:
-    """Русская плюрализация: 1 сообщение, 2 сообщения, 5 сообщений."""
-    if count % 10 == 1 and count % 100 != 11:
-        return "сообщение"
-    if 2 <= count % 10 <= 4 and (count % 100 < 10 or count % 100 >= 20):
-        return "сообщения"
-    return "сообщений"
-
-
-def _summary_prefix(count: int | None) -> str:
-    """Интро суммаризации: понятно, что это саммари, плюс число сообщений; пусто, если числа нет."""
-    if count is None:
-        return ""
-    return f"{random.choice(SUMMARY_INTROS)} — {count} {_messages_word(count)}:\n\n"
-
-
-def _facts_word(count: int) -> str:
-    """Русская плюрализация: 1 факт, 2 факта, 5 фактов."""
-    if count % 10 == 1 and count % 100 != 11:
-        return "факт"
-    if 2 <= count % 10 <= 4 and (count % 100 < 10 or count % 100 >= 20):
-        return "факта"
-    return "фактов"
-
-
-MAX_FACTS_IN_PROMPT = 10
-
-
-def facts_block(facts: list[str]) -> str:
-    """Блок фактов о собеседнике для системного промпта; пустая строка, если фактов нет."""
-    if not facts:
-        return ""
-    lines = "\n".join(f"- {fact}" for fact in facts[:MAX_FACTS_IN_PROMPT])
-    return (
-        "\n\nЧто ты знаешь о собеседнике:\n"
-        f"{lines}\n"
-        "Упоминай факт в ответе только если он уместен к теме; "
-        "иначе не напоминай о нём и не перечисляй всё подряд."
-    )
-
-
-def log_message_event(
-    message: Message,
-    config: Config,
-    direction: str,
-    text: str,
-    duration_ms: float | None = None,
-    status: str | None = None,
-    total_ms: float | None = None,
-) -> None:
-    """Пишет событие сообщения в лог бота (SQLite): direction — in или out."""
-    author = message.from_user
-    author_id = author.id if author else None
-    author_username = author.username if author else None
-    author_full_name = author.full_name if author else None
-    storage.log_event(
-        config.db_path,
-        direction=direction,
-        chat_id=message.chat.id,
-        text=text,
-        user_id=author_id,
-        username=author_username,
-        full_name=author_full_name,
-        chat_type=message.chat.type,
-        duration_ms=duration_ms,
-        status=status,
-        msg_id=message.message_id,
-        total_ms=total_ms,
-    )
 
 
 def parse_sum_command(message: Message) -> tuple[str | None, int | None]:
@@ -310,254 +73,6 @@ def parse_sum_command(message: Message) -> tuple[str | None, int | None]:
     return (args or None), None
 
 
-async def _answer_chunk(
-    message: Message,
-    chunk: str,
-    attempts: int = 3,
-    reply_markup: InlineKeyboardMarkup | None = None,
-) -> None:
-    """При 429 ждём retry_after и повторяем — flood-control Telegram уважаем, а не нарушаем."""
-    for attempt in range(attempts):
-        try:
-            await message.answer(chunk, reply_markup=reply_markup)
-            return
-        except TelegramRetryAfter as exc:
-            if attempt == attempts - 1:
-                raise
-            await asyncio.sleep(min(exc.retry_after, 30))
-
-
-async def send_long(message: Message, text: str) -> None:
-    for chunk in split_for_telegram(text):
-        await _answer_chunk(message, chunk)
-
-
-def _elapsed_ms(since: float | None) -> float | None:
-    if since is None:
-        return None
-    return (time.time() - since) * 1000
-
-
-async def send_thinking_notice(message: Message, bot: Bot) -> Message | None:
-    """Шлёт заглушку ответом на сообщение, чтобы юзер не ждал в тишине.
-
-    Каждая фраза сама по себе обещает ответ (а не просто шутит). Вызывается
-    middleware сразу при постановке сообщения в очередь — до инференса."""
-    try:
-        return await bot.send_message(
-            chat_id=message.chat.id,
-            text=random.choice(THINKING_NOTICES),
-            reply_to_message_id=message.message_id,
-        )
-    except TelegramAPIError:
-        return None
-
-
-async def delete_thinking_notice(notice: Message | None) -> None:
-    """Удаляет заглушку: ответ уже отправлен, юзеру она больше не нужна."""
-    if notice is None:
-        return
-    try:
-        await notice.delete()
-    except TelegramAPIError:
-        pass
-
-
-def feedback_keyboard(msg_id: int) -> InlineKeyboardMarkup:
-    """Кнопки 👍/👎 под ответом: оценка уходит в таблицу feedback."""
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(text="👍", callback_data=f"fb:up:{msg_id}"),
-                InlineKeyboardButton(text="👎", callback_data=f"fb:down:{msg_id}"),
-            ]
-        ]
-    )
-
-
-def _parse_feedback_data(data: str) -> tuple[str, int] | None:
-    """Разбирает «fb:up:123» в («up», 123); None, если строка битая."""
-    parts = data.split(":")
-    if len(parts) != 3 or parts[0] != "fb":
-        return None
-    rating, msg_id = parts[1], parts[2]
-    if rating not in FEEDBACK_RATINGS or not msg_id.isdigit():
-        return None
-    return rating, int(msg_id)
-
-
-async def _edit_stream_preview(target: Message, text: str) -> None:
-    """Правка черновика накопленным ответом: ошибки Telegram просто пропускаем."""
-    preview = clean_answer(text)[-3900:]
-    if not preview:
-        return
-    try:
-        await target.edit_text(preview)
-    except TelegramRetryAfter as exc:
-        await asyncio.sleep(min(exc.retry_after, 5))
-    except TelegramAPIError:
-        pass
-
-
-async def _edit_final(
-    message: Message,
-    target: Message,
-    text: str,
-    reply_markup: InlineKeyboardMarkup | None = None,
-) -> None:
-    """Финальная правка черновика; при неудаче черновик удаляется и текст уходит новым сообщением."""
-    for attempt in range(3):
-        try:
-            await target.edit_text(text, reply_markup=reply_markup)
-            return
-        except TelegramRetryAfter as exc:
-            if attempt == 2:
-                break
-            await asyncio.sleep(min(exc.retry_after, 30))
-        except TelegramAPIError:
-            break
-    try:
-        await target.delete()
-    except TelegramAPIError:
-        pass
-    await _answer_chunk(message, text, reply_markup=reply_markup)
-
-
-async def _keep_typing(message: Message) -> None:
-    """Продлевает индикатор «печатает»: Telegram показывает его ~5 секунд,
-    без повторов он гаснет, пока модель ещё генерирует ответ."""
-    while True:
-        await asyncio.sleep(CHAT_ACTION_INTERVAL)
-        try:
-            await message.bot.send_chat_action(
-                chat_id=message.chat.id, action=ChatAction.TYPING
-            )
-        except TelegramAPIError:
-            pass
-
-
-async def ask_llm(
-    message: Message,
-    llm: LLMClient,
-    config: Config,
-    system_prompt: str,
-    user_text: str,
-    queued_at: float | None = None,
-    temperature: float = 0.3,
-    prefix: str = "",
-    feedback: bool = False,
-    thinking_notice: Message | None = None,
-) -> str | None:
-    """Дёргает модель и отвечает потоково: первый токен убирает заглушку
-    «размышляет», затем создаётся черновик и правится по мере прихода кусков
-    (не чаще раза в STREAM_EDIT_INTERVAL — лимиты правок Telegram).
-
-    Индикатор «печатает» продляется фоновой задачей и гаснет на первом токене:
-    дальше ход генерации виден в черновике, параллельный индикатор только мешает.
-    Исключение — лимиты Telegram на создание черновика (429): индикатор продолжает
-    гореть до готового ответа, который уходит одним сообщением без стриминга.
-
-    duration_ms — чистое время inference; total_ms — от поступления запроса
-    (постановки в очередь) до готовности ответа. Возвращает отправленный текст
-    или None, если модель ответила ошибкой и ничего не успела."""
-    author = message.from_user
-    cache_text = user_text
-    if author is not None:
-        cached = RESPONSE_CACHE.get(author.id, system_prompt, cache_text)
-        if cached is not None:
-            log_message_event(
-                message,
-                config,
-                "out",
-                prefix + cached,
-                duration_ms=0.0,
-                status="ok",
-                total_ms=_elapsed_ms(queued_at),
-            )
-            await send_long(message, prefix + cached)
-            return prefix + cached
-
-    await message.bot.send_chat_action(chat_id=message.chat.id, action=ChatAction.TYPING)
-    typing_task = asyncio.create_task(_keep_typing(message))
-    try:
-        max_chars = config.max_input_chars
-        if len(user_text) > max_chars:
-            user_text = user_text[:max_chars] + "\n…(входной текст обрезан)"
-
-        started = time.monotonic()
-        parts: list[str] = []
-        stream_target: Message | None = None
-        draft_failed = False
-        last_edit_at = 0.0
-        stream_error: LLMError | None = None
-        try:
-            async for delta in llm.chat_stream(
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_text},
-                ],
-                temperature=temperature,
-            ):
-                parts.append(delta)
-                if stream_target is None and not draft_failed:
-                    await delete_thinking_notice(thinking_notice)
-                    try:
-                        stream_target = await message.answer(STREAM_PLACEHOLDER)
-                    except TelegramAPIError:
-                        draft_failed = True
-                        logger.warning(
-                            "Черновик не создан (лимиты Telegram) — ответ уйдёт целиком после генерации"
-                        )
-                    else:
-                        typing_task.cancel()
-                now = time.monotonic()
-                if stream_target is not None and now - last_edit_at >= STREAM_EDIT_INTERVAL:
-                    last_edit_at = now
-                    await _edit_stream_preview(stream_target, "".join(parts))
-        except LLMError as exc:
-            stream_error = exc
-
-        if stream_error is not None and not parts:
-            duration_ms = (time.monotonic() - started) * 1000
-            log_message_event(
-                message,
-                config,
-                "out",
-                f"Ошибка модели: {stream_error}",
-                duration_ms=duration_ms,
-                status="error",
-                total_ms=_elapsed_ms(queued_at),
-            )
-            await _answer_chunk(message, f"⚡ Модель не ответила: {stream_error}")
-            return None
-
-        duration_ms = (time.monotonic() - started) * 1000
-        cleaned = clean_answer("".join(parts))
-        sent = prefix + cleaned if cleaned else "Модель вернула пустой ответ."
-        if author is not None and parts and cleaned:
-            RESPONSE_CACHE.set(author.id, system_prompt, cache_text, cleaned)
-        log_message_event(
-            message,
-            config,
-            "out",
-            sent,
-            duration_ms=duration_ms,
-            status="ok",
-            total_ms=_elapsed_ms(queued_at),
-        )
-        if stream_target is not None:
-            markup = feedback_keyboard(stream_target.message_id) if feedback else None
-            chunks = split_for_telegram(sent)
-            await _edit_final(message, stream_target, chunks[0], markup)
-            for chunk in chunks[1:]:
-                await _answer_chunk(message, chunk)
-        else:
-            await send_long(message, sent)
-        return sent
-    finally:
-        typing_task.cancel()
-
-
 @router.message(CommandStart())
 async def on_start(message: Message, config: Config) -> None:
     log_message_event(message, config, "in", message.text or "")
@@ -568,15 +83,6 @@ async def on_start(message: Message, config: Config) -> None:
 async def on_help(message: Message, config: Config) -> None:
     log_message_event(message, config, "in", message.text or "")
     await message.answer(HELP_TEXT)
-
-
-def wisdom_keyboard() -> InlineKeyboardMarkup:
-    """Кнопки выбора уровня мудрости: по строке на уровень."""
-    rows = [
-        [InlineKeyboardButton(text=name, callback_data=f"wisdom:{name}")]
-        for name in WISDOM_LEVELS
-    ]
-    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def _summary_source(message: Message, me_id: int | None = None) -> tuple[str | None, int | None]:
@@ -638,7 +144,7 @@ async def apply_intents(
         SUMMARY_SYSTEM,
         source,
         queued_at=queued_at,
-        prefix=_summary_prefix(count),
+        prefix=summary_prefix(count),
         thinking_notice=thinking_notice,
     )
 
@@ -713,7 +219,7 @@ async def on_summarize(
         SUMMARY_SYSTEM,
         source,
         queued_at=queued_at,
-        prefix=_summary_prefix(history_total),
+        prefix=summary_prefix(history_total),
         thinking_notice=thinking_notice,
     )
 
@@ -765,7 +271,7 @@ async def on_forget(message: Message, config: Config) -> None:
     if removed == 0:
         await message.answer("🧠 Стирать нечего — память о тебе пуста.")
         return
-    await message.answer(f"🧹 Забыл {removed} {_facts_word(removed)}. Память чиста.")
+    await message.answer(f"🧹 Забыл {removed} {facts_word(removed)}. Память чиста.")
 
 
 @router.message(Command("предсказание", "predict"))
@@ -866,29 +372,11 @@ async def on_ask(
     )
 
 
-def games_keyboard() -> InlineKeyboardMarkup:
-    """Меню /games: по одной игре в строке."""
-    rows = [
-        [InlineKeyboardButton(text="🕵️ Кто это сказал?", callback_data="game:who")],
-        [InlineKeyboardButton(text="🔥 RoastMe", callback_data="game:roast")],
-    ]
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
 @router.message(Command("games", "игры"))
 async def on_games(message: Message, config: Config) -> None:
     """Команда /games: меню игр — угадайка и roast."""
     log_message_event(message, config, "in", message.text or "")
     await message.answer("🎮 Игры Оракула. Выбирай:", reply_markup=games_keyboard())
-
-
-def who_keyboard(question: WhoQuestion) -> InlineKeyboardMarkup:
-    """Кнопки вариантов угадки: по имени в строке."""
-    rows = [
-        [InlineKeyboardButton(text=name, callback_data=f"who:{index}")]
-        for index, name in enumerate(question.options)
-    ]
-    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 @router.callback_query(F.data == "game:who")
@@ -1015,7 +503,7 @@ async def on_plain_text(
     if author_id is not None:
         system_prompt += facts_block(storage.get_user_facts(config.db_path, author_id))
     user_text = text
-    if _needs_context(text):
+    if needs_context(text):
         context = history_text(message.chat.id, CONTEXT_MESSAGES)
         if context:
             user_text = (
@@ -1032,7 +520,7 @@ async def on_plain_text(
 @router.callback_query(F.data.startswith("fb:"))
 async def on_feedback(callback: CallbackQuery, config: Config) -> None:
     """Кнопка 👍/👎: сохраняет оценку ответа вместе с текстом и убирает кнопки."""
-    parsed = _parse_feedback_data(callback.data or "")
+    parsed = parse_feedback_data(callback.data or "")
     author = callback.from_user
     message = callback.message
     if parsed is None or author is None or message is None:

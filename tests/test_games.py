@@ -15,14 +15,9 @@ from bot.games import (
     build_who_question,
     parse_author_line,
 )
-from bot.handlers import (
-    RESPONSE_CACHE,
-    games_keyboard,
-    on_games,
-    on_roast,
-    on_who_start,
-    on_who_vote,
-)
+from bot.answer_flow import RESPONSE_CACHE
+from bot.handlers import on_games, on_roast, on_who_start, on_who_vote
+from bot.telegram_ui import games_keyboard
 from orakul import storage
 from orakul.config import Config
 from tests.test_ask_llm import FakeBot, FakeLLM, FakeStreamMessage

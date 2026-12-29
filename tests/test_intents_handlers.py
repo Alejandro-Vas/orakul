@@ -9,10 +9,9 @@ from types import SimpleNamespace
 from orakul.llm import LLMError
 
 from bot import handlers, history, wisdom
+from bot.answer_flow import RESPONSE_CACHE
 from bot.handlers import (
     PREDICTION_CACHE,
-    RESPONSE_CACHE,
-    SUMMARY_INTROS,
     apply_intents,
     on_facts,
     on_forget,
@@ -22,6 +21,7 @@ from bot.handlers import (
     on_summarize,
     on_think,
 )
+from bot.text_utils import SUMMARY_INTROS, needs_context
 from tests.test_ask_llm import FakeBot, FakeLLM, FakeStreamMessage
 from orakul import storage
 from orakul.config import Config
@@ -203,29 +203,29 @@ class PlainTextIntentsTest(unittest.TestCase):
         self.assertEqual(rows[0]["text"], "стань мудрее")
 
     def test_needs_context_detects_anaphora(self):
-        self.assertTrue(handlers._needs_context("а ты сам?"))
-        self.assertTrue(handlers._needs_context("а сколько это стоит?"))
-        self.assertTrue(handlers._needs_context("он там был?"))
-        self.assertFalse(handlers._needs_context("придумай стишок про Леху"))
-        self.assertFalse(handlers._needs_context("😍"))
-        self.assertFalse(handlers._needs_context("дай совет"))
-        self.assertFalse(handlers._needs_context("сообщение в окно"))
+        self.assertTrue(needs_context("а ты сам?"))
+        self.assertTrue(needs_context("а сколько это стоит?"))
+        self.assertTrue(needs_context("он там был?"))
+        self.assertFalse(needs_context("придумай стишок про Леху"))
+        self.assertFalse(needs_context("😍"))
+        self.assertFalse(needs_context("дай совет"))
+        self.assertFalse(needs_context("сообщение в окно"))
 
     def test_needs_context_detects_continuation(self):
-        self.assertTrue(handlers._needs_context("А теперь с Евгений Березин"))
-        self.assertTrue(handlers._needs_context("а теперь про пса"))
-        self.assertTrue(handlers._needs_context("ещё раз, но короче"))
-        self.assertTrue(handlers._needs_context("продолжи"))
-        self.assertTrue(handlers._needs_context("продолжим"))
-        self.assertTrue(handlers._needs_context("то же самое, но для Лёши"))
-        self.assertTrue(handlers._needs_context("аналогично"))
-        self.assertTrue(handlers._needs_context("повтори предыдущее"))
-        self.assertTrue(handlers._needs_context("давай ещё"))
-        self.assertTrue(handlers._needs_context("в том же духе"))
-        self.assertTrue(handlers._needs_context("как в прошлый раз"))
-        self.assertTrue(handlers._needs_context("по аналогии"))
-        self.assertTrue(handlers._needs_context("сгенерируй ещё пять"))
-        self.assertFalse(handlers._needs_context("сгенерируй 100 имён со словом Леха"))
+        self.assertTrue(needs_context("А теперь с Евгений Березин"))
+        self.assertTrue(needs_context("а теперь про пса"))
+        self.assertTrue(needs_context("ещё раз, но короче"))
+        self.assertTrue(needs_context("продолжи"))
+        self.assertTrue(needs_context("продолжим"))
+        self.assertTrue(needs_context("то же самое, но для Лёши"))
+        self.assertTrue(needs_context("аналогично"))
+        self.assertTrue(needs_context("повтори предыдущее"))
+        self.assertTrue(needs_context("давай ещё"))
+        self.assertTrue(needs_context("в том же духе"))
+        self.assertTrue(needs_context("как в прошлый раз"))
+        self.assertTrue(needs_context("по аналогии"))
+        self.assertTrue(needs_context("сгенерируй ещё пять"))
+        self.assertFalse(needs_context("сгенерируй 100 имён со словом Леха"))
 
     def test_group_self_contained_answer_has_no_context(self):
         history.CHAT_HISTORY[1] = deque(

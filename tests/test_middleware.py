@@ -7,7 +7,8 @@ from types import SimpleNamespace
 
 from aiogram.types import Chat, Message, User
 
-from bot.handlers import RESPONSE_CACHE, THINKING_NOTICES
+from bot.answer_flow import RESPONSE_CACHE
+from bot.telegram_ui import THINKING_NOTICES
 from bot.middleware import ChatQueueMiddleware
 from orakul.prompts import answer_system
 

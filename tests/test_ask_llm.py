@@ -8,8 +8,9 @@ from types import SimpleNamespace
 
 from aiogram.exceptions import TelegramRetryAfter
 
-from bot import handlers
-from bot.handlers import RESPONSE_CACHE, STREAM_PLACEHOLDER, _answer_chunk, ask_llm
+from bot import telegram_ui
+from bot.answer_flow import RESPONSE_CACHE, ask_llm
+from bot.telegram_ui import STREAM_PLACEHOLDER, answer_chunk
 from orakul import storage
 from orakul.config import Config
 from orakul.llm import LLMError
@@ -254,7 +255,7 @@ class AskLlmTest(unittest.TestCase):
                 await original(text)
 
             message.answer = flaky
-            await _answer_chunk(message, "текст")
+            await answer_chunk(message, "текст")
             self.assertEqual(calls, 2)
             self.assertEqual(message.answers, ["текст"])
 
@@ -294,16 +295,16 @@ class TypingKeepaliveTest(unittest.TestCase):
         async def run():
             message = FakeMessage()
             message.bot = CountingBot()
-            original_interval = handlers.CHAT_ACTION_INTERVAL
-            handlers.CHAT_ACTION_INTERVAL = 0.05
+            original_interval = telegram_ui.CHAT_ACTION_INTERVAL
+            telegram_ui.CHAT_ACTION_INTERVAL = 0.05
             try:
-                task = asyncio.create_task(handlers._keep_typing(message))
+                task = asyncio.create_task(telegram_ui.keep_typing(message))
                 await asyncio.sleep(0.23)
                 task.cancel()
                 with self.assertRaises(asyncio.CancelledError):
                     await task
             finally:
-                handlers.CHAT_ACTION_INTERVAL = original_interval
+                telegram_ui.CHAT_ACTION_INTERVAL = original_interval
             self.assertGreaterEqual(message.bot.typing_count, 3)
 
         asyncio.run(run())
@@ -316,15 +317,15 @@ class TypingKeepaliveTest(unittest.TestCase):
             storage.init_db(db)
             message = FakeMessage()
             message.bot = CountingBot()
-            original_interval = handlers.CHAT_ACTION_INTERVAL
-            handlers.CHAT_ACTION_INTERVAL = 0.05
+            original_interval = telegram_ui.CHAT_ACTION_INTERVAL
+            telegram_ui.CHAT_ACTION_INTERVAL = 0.05
             try:
                 await ask_llm(
                     message, FakeLLM(answer="ок"), make_config(db),
                     ANSWER_SYSTEM, "вопрос",
                 )
             finally:
-                handlers.CHAT_ACTION_INTERVAL = original_interval
+                telegram_ui.CHAT_ACTION_INTERVAL = original_interval
             self.assertLess(message.bot.typing_count, 5)
 
         asyncio.run(run())
@@ -337,8 +338,8 @@ class TypingKeepaliveTest(unittest.TestCase):
             storage.init_db(db)
             message = FakeMessage()
             message.bot = CountingBot()
-            original_interval = handlers.CHAT_ACTION_INTERVAL
-            handlers.CHAT_ACTION_INTERVAL = 0.05
+            original_interval = telegram_ui.CHAT_ACTION_INTERVAL
+            telegram_ui.CHAT_ACTION_INTERVAL = 0.05
             try:
                 llm = FakeLLM(answer="ок", stream_delay=0.25)
                 await ask_llm(
@@ -346,7 +347,7 @@ class TypingKeepaliveTest(unittest.TestCase):
                     ANSWER_SYSTEM, "вопрос",
                 )
             finally:
-                handlers.CHAT_ACTION_INTERVAL = original_interval
+                telegram_ui.CHAT_ACTION_INTERVAL = original_interval
             self.assertLessEqual(message.bot.typing_count, 1)
 
         asyncio.run(run())
