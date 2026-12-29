@@ -34,6 +34,7 @@ class CleanAnswerTest(unittest.TestCase):
     def test_strips_meta_phrases(self):
         self.assertEqual(clean_answer("Вот тебе ответ на твой вопрос: четыре"), "четыре")
         self.assertEqual(clean_answer("Если ты спросил: да"), "да")
+        self.assertEqual(clean_answer("Вот твой ответ: шесть"), "шесть")
 
     def test_keeps_inline_label_content(self):
         self.assertEqual(

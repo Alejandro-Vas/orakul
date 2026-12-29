@@ -38,6 +38,7 @@ jobs:
             --exclude 'data/' \
             --exclude 'models/' \
             --exclude '.env' \
+            --exclude '.env.bak-*' \
             --exclude 'logs/' \
             --exclude 'out_lora/' \
             --exclude '__pycache__/' \

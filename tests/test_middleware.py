@@ -118,6 +118,28 @@ class UserQueueMiddlewareTest(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(elapsed, 0.19)
         self.assertLess(elapsed, 1.0)
 
+    async def test_ignored_group_message_skips_token(self):
+        middleware = UserQueueMiddleware(
+            max_concurrent=4, rate_limit_seconds=1.0, rate_limit_burst=1
+        )
+        data = {"me_id": 7, "me_username": "ora_bot"}
+        group_chat = Chat(id=-5, type="supergroup")
+        started = asyncio.get_running_loop().time()
+        await middleware(
+            self.handler,
+            make_message(1, "болтовня", chat=group_chat),
+            data,
+        )
+        await middleware(
+            self.handler,
+            make_message(1, "@ora_bot ответь", chat=group_chat),
+            data,
+        )
+        done = await self._wait_until(lambda: len(self.handled) == 2)
+        elapsed = asyncio.get_running_loop().time() - started
+        self.assertTrue(done)
+        self.assertLess(elapsed, 0.5)
+
     async def test_cache_hit_skips_token_wait(self):
         RESPONSE_CACHE.clear()
         RESPONSE_CACHE.set(1, answer_system("повтор"), "повтор", "кеш-ответ")

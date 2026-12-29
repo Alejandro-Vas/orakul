@@ -36,6 +36,14 @@ class DetectIntentsTest(unittest.TestCase):
     def test_wisdom_synonym_deeper(self):
         self.assertEqual(detect_intents("отвечай глубже"), (False, True, False))
 
+    def test_wisdom_no_false_positive_on_sage_nouns(self):
+        self.assertEqual(detect_intents("расскажи про мудреца"), (False, False, False))
+        self.assertEqual(detect_intents("что думают мудрецы"), (False, False, False))
+
+    def test_wisdom_request_forms(self):
+        self.assertEqual(detect_intents("копай глубже"), (False, True, False))
+        self.assertEqual(detect_intents("добавь мудрости"), (False, True, False))
+
     def test_remember_request(self):
         self.assertEqual(detect_intents("запомни, что я не люблю понедельники"), (False, False, True))
 

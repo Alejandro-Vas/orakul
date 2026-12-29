@@ -38,6 +38,13 @@ class ResponseCacheTest(unittest.TestCase):
         cache.set(1, "sys", "запрос", "новый")
         self.assertEqual(cache.get(1, "sys", "запрос"), "новый")
 
+    def test_expired_entries_purged_on_set(self):
+        cache = ResponseCache(ttl_seconds=0.05)
+        cache.set(1, "sys", "старый", "ответ")
+        time.sleep(0.1)
+        cache.set(2, "sys", "новый", "ответ")
+        self.assertEqual(len(cache._store), 1)
+
     def test_clear(self):
         cache = ResponseCache(ttl_seconds=30.0)
         cache.set(1, "sys", "запрос", "ответ")

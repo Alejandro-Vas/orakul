@@ -18,7 +18,7 @@ META_LABEL_RE = re.compile(
     re.IGNORECASE,
 )
 META_PHRASE_RE = re.compile(
-    r"^(?:вот тебе ответ на твой вопрос|вот что происходит|если ты спросил(?:ишь)?)\s*:\s*",
+    r"^(?:вот тебе ответ на твой вопрос|вот твой ответ|вот что происходит|если ты спросил(?:ишь)?)\s*:\s*",
     re.IGNORECASE,
 )
 MID_META_LABEL_RE = re.compile(

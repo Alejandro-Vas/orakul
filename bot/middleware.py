@@ -163,6 +163,21 @@ class UserQueueMiddleware(BaseMiddleware):
             key_text = text
         return RESPONSE_CACHE.get(author.id, prompt, key_text) is not None
 
+    def _will_respond(self, event: Message, data: dict[str, Any]) -> bool:
+        """Ответит ли бот: в личке — на всё, в группе — на команду, упоминание или ответ на своё сообщение."""
+        text = (event.text or "").strip()
+        if not text:
+            return False
+        if event.chat.type == "private":
+            return True
+        if text.startswith("/"):
+            return True
+        me_id = data.get("me_id")
+        me_username = data.get("me_username")
+        if me_id is None or me_username is None:
+            return False
+        return is_reply_to_bot(event, me_id) or is_bot_mentioned(event, me_username)
+
     async def _acquire_token(self, user_id: int) -> None:
         is_limited = self._rate_limit_seconds > 0
         if not is_limited:
@@ -188,7 +203,7 @@ class UserQueueMiddleware(BaseMiddleware):
                 data["queued_at"] = queued_at
                 if self._is_cache_hit(event):
                     await self._acquire_chat_floor(event)
-                else:
+                elif self._will_respond(event, data):
                     await self._acquire_token(user_id)
                 async with self._semaphore:
                     await handler(event, data)

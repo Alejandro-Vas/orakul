@@ -239,8 +239,8 @@ def facts_block(facts: list[str]) -> str:
     return (
         "\n\nЧто ты знаешь о собеседнике:\n"
         f"{lines}\n"
-        "Используй это при ответах: если факт уместен к теме — обыграй его "
-        "в ответе одной фразой, не перечисляя всё подряд."
+        "Упоминай факт в ответе только если он уместен к теме; "
+        "иначе не напоминай о нём и не перечисляй всё подряд."
     )
 
 
@@ -290,11 +290,16 @@ def parse_sum_command(message: Message) -> tuple[str | None, int | None]:
     return (args or None), None
 
 
-async def _answer_chunk(message: Message, chunk: str, attempts: int = 3) -> None:
+async def _answer_chunk(
+    message: Message,
+    chunk: str,
+    attempts: int = 3,
+    reply_markup: InlineKeyboardMarkup | None = None,
+) -> None:
     """При 429 ждём retry_after и повторяем — flood-control Telegram уважаем, а не нарушаем."""
     for attempt in range(attempts):
         try:
-            await message.answer(chunk)
+            await message.answer(chunk, reply_markup=reply_markup)
             return
         except TelegramRetryAfter as exc:
             if attempt == attempts - 1:
@@ -395,7 +400,7 @@ async def _edit_final(
         await target.delete()
     except TelegramAPIError:
         pass
-    await _answer_chunk(message, text)
+    await _answer_chunk(message, text, reply_markup=reply_markup)
 
 
 async def _keep_typing(message: Message) -> None:
@@ -427,8 +432,8 @@ async def ask_llm(
     «размышляет», затем создаётся черновик и правится по мере прихода кусков
     (не чаще раза в STREAM_EDIT_INTERVAL — лимиты правок Telegram).
 
-    Пока идёт генерация, индикатор «печатает» продляется фоновой задачей
-    и гаснет только после финальной правки.
+    Индикатор «печатает» продляется фоновой задачей и гаснет на первом токене:
+    дальше ход генерации виден в черновике, параллельный индикатор только мешает.
 
     duration_ms — чистое время inference; total_ms — от поступления запроса
     (постановки в очередь) до готовности ответа. Возвращает отправленный текст
@@ -474,6 +479,7 @@ async def ask_llm(
                 if stream_target is None:
                     await delete_thinking_notice(thinking_notice)
                     stream_target = await message.answer(STREAM_PLACEHOLDER)
+                    typing_task.cancel()
                 now = time.monotonic()
                 if now - last_edit_at >= STREAM_EDIT_INTERVAL:
                     last_edit_at = now

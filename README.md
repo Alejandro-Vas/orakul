@@ -206,7 +206,7 @@ sudo systemctl enable --now orakul-llm orakul-dashboard orakul-bot
 ```
 
 На VPS бот, дашборд и модель живут в `/opt/orakul` (поправить пути в `*.service`).
-`.env` на VPS: `LLM_BASE_URL=http://127.0.0.1:8080`.
+`.env` на VPS: `LLM_BASE_URL=http://127.0.0.1:8082`.
 Юниты работают от отдельного пользователя `orakul` (`ProtectSystem=strict`,
 писать могут только в `data/`). Дашборд слушает `127.0.0.1:8090` — доступ снаружи
 через SSH-туннель: `ssh -L 8090:127.0.0.1:8090 <user>@<vps>`.

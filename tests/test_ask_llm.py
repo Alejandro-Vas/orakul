@@ -70,10 +70,11 @@ class FakeNotice:
 
 
 class FakeLLM:
-    def __init__(self, answer="", error=None, error_after=None):
+    def __init__(self, answer="", error=None, error_after=None, stream_delay=0.0):
         self._answer = answer
         self._error = error
         self._error_after = error_after
+        self._stream_delay = stream_delay
         self.last_user_content = None
         self.last_system_content = None
         self.last_temperature = None
@@ -100,6 +101,8 @@ class FakeLLM:
             if self._error_after is not None and index == self._error_after:
                 raise self._error
             yield chunk
+            if self._stream_delay:
+                await asyncio.sleep(self._stream_delay)
 
 
 def make_config(db_path: str) -> Config:
@@ -243,7 +246,7 @@ class AskLlmTest(unittest.TestCase):
             calls = 0
             original = message.answer
 
-            async def flaky(text):
+            async def flaky(text, reply_markup=None):
                 nonlocal calls
                 calls += 1
                 if calls == 1:
@@ -295,6 +298,28 @@ class TypingKeepaliveTest(unittest.TestCase):
             finally:
                 handlers.CHAT_ACTION_INTERVAL = original_interval
             self.assertLess(message.bot.typing_count, 5)
+
+        asyncio.run(run())
+
+    def test_typing_stops_on_first_token(self):
+        async def run():
+            tmp = tempfile.TemporaryDirectory()
+            self.addCleanup(tmp.cleanup)
+            db = str(Path(tmp.name) / "typing.db")
+            storage.init_db(db)
+            message = FakeMessage()
+            message.bot = CountingBot()
+            original_interval = handlers.CHAT_ACTION_INTERVAL
+            handlers.CHAT_ACTION_INTERVAL = 0.05
+            try:
+                llm = FakeLLM(answer="ок", stream_delay=0.25)
+                await ask_llm(
+                    message, llm, make_config(db),
+                    ANSWER_SYSTEM, "вопрос",
+                )
+            finally:
+                handlers.CHAT_ACTION_INTERVAL = original_interval
+            self.assertLessEqual(message.bot.typing_count, 1)
 
         asyncio.run(run())
 
