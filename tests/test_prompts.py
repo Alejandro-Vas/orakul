@@ -61,6 +61,15 @@ class AnswerSystemTest(unittest.TestCase):
         self.assertIn("автору сообщений", EXTRACT_FACTS_SYSTEM)
         self.assertIn("генерации имён", EXTRACT_FACTS_SYSTEM)
 
+    def test_extract_facts_system_allows_broader_facts(self):
+        self.assertIn("интересы", EXTRACT_FACTS_SYSTEM)
+        self.assertIn("отношения", EXTRACT_FACTS_SYSTEM)
+        self.assertIn("планы", EXTRACT_FACTS_SYSTEM)
+
+    def test_extract_facts_system_forbids_junk(self):
+        self.assertIn("оскорбления", EXTRACT_FACTS_SYSTEM)
+        self.assertIn("обрывок фразы", EXTRACT_FACTS_SYSTEM)
+
     def test_answer_system_carries_today_date(self):
         prompt = answer_system("x")
         self.assertIn("Сегодня:", prompt)

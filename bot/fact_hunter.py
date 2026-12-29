@@ -114,7 +114,7 @@ async def hunt_user(llm: LLMClient, db_path: str, user_id: int) -> list[str]:
             },
         ],
         temperature=0.1,
-        max_tokens=200,
+        max_tokens=400,
     )
     new_facts = parse_facts(raw, known)
     for fact in new_facts:
