@@ -222,7 +222,8 @@ sudo systemctl enable --now orakul-llm orakul-dashboard orakul-bot
 Регулярные задачи (crontab):
 
 ```cron
-# ежедневный бэкап bot.db и истории чатов, хранится 7 копий — на VPS:
+# ежедневный бэкап bot.db и истории чатов, хранится 7 копий — на VPS ставится
+# автоматически при первом деплое (idempotent в deploy.sh):
 15 3 * * * /opt/orakul/inference/backup.sh
 # раз в неделю — ротация локальных nohup-логов больше 10 МБ (на VPS логи пишет journald):
 0 4 * * 0 /путь/до/orakul/inference/rotate_logs.sh
@@ -244,8 +245,19 @@ guard по actor; push-триггера нет.
 
 Деплой: rsync кода в `/opt/orakul` с исключениями — `data/` (bot.db, история),
 `models/`, `.env`, `logs/` не трогаются никогда; затем `inference/deploy.sh`:
-бэкап через `backup.sh`, venv и запинненные зависимости, рестарт бота и
-дашборда, health-чек `/healthz` и `/health` модели. База при деплое не ломается.
+бэкап через `backup.sh`, cron-бэкап (идемпотентно), venv и запинненные
+зависимости, синхронизация `orakul-llm.service` (daemon-reload + рестарт модели
+при изменении), рестарт бота и дашборда, health-чек `/healthz` и `/health`
+модели. База при деплое не ломается.
+
+Контроль качества после правок промптов или модели — персона-регресс
+(`inference/regress.py`): 20 фиксированных промптов против живой модели,
+эвристики длины, формата, эмодзи, дублей и запрещённых слов; код возврата 1
+при провале:
+
+```bash
+LLM_BASE_URL=http://127.0.0.1:8082 .venv/bin/python inference/regress.py
+```
 
 ## Как тренировать: роадмап
 

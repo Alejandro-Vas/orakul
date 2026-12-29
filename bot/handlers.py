@@ -36,6 +36,9 @@ SUM_DEFAULT = 100
 SUM_MAX = 1000
 CACHE_TTL_SECONDS = 30.0
 CONTEXT_MESSAGES = 3
+STREAM_EDIT_INTERVAL = 1.5
+STREAM_PLACEHOLDER = "🔮 Формулирую ответ…"
+FEEDBACK_RATINGS = ("up", "down")
 
 _CONTEXT_MARKERS = frozenset((
     "это", "этом", "этой", "этих", "этот", "эта", "эти",
@@ -319,6 +322,66 @@ async def delete_thinking_notice(notice: Message | None) -> None:
         pass
 
 
+def feedback_keyboard(msg_id: int) -> InlineKeyboardMarkup:
+    """Кнопки 👍/👎 под ответом: оценка уходит в таблицу feedback."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="👍", callback_data=f"fb:up:{msg_id}"),
+                InlineKeyboardButton(text="👎", callback_data=f"fb:down:{msg_id}"),
+            ]
+        ]
+    )
+
+
+def _parse_feedback_data(data: str) -> tuple[str, int] | None:
+    """Разбирает «fb:up:123» в («up», 123); None, если строка битая."""
+    parts = data.split(":")
+    if len(parts) != 3 or parts[0] != "fb":
+        return None
+    rating, msg_id = parts[1], parts[2]
+    if rating not in FEEDBACK_RATINGS or not msg_id.isdigit():
+        return None
+    return rating, int(msg_id)
+
+
+async def _edit_stream_preview(target: Message, text: str) -> None:
+    """Правка черновика накопленным ответом: ошибки Telegram просто пропускаем."""
+    preview = clean_answer(text)[-3900:]
+    if not preview:
+        return
+    try:
+        await target.edit_text(preview)
+    except TelegramRetryAfter as exc:
+        await asyncio.sleep(min(exc.retry_after, 5))
+    except TelegramAPIError:
+        pass
+
+
+async def _edit_final(
+    message: Message,
+    target: Message,
+    text: str,
+    reply_markup: InlineKeyboardMarkup | None = None,
+) -> None:
+    """Финальная правка черновика; при неудаче черновик удаляется и текст уходит новым сообщением."""
+    for attempt in range(3):
+        try:
+            await target.edit_text(text, reply_markup=reply_markup)
+            return
+        except TelegramRetryAfter as exc:
+            if attempt == 2:
+                break
+            await asyncio.sleep(min(exc.retry_after, 10))
+        except TelegramAPIError:
+            break
+    try:
+        await target.delete()
+    except TelegramAPIError:
+        pass
+    await _answer_chunk(message, text)
+
+
 async def ask_llm(
     message: Message,
     llm: LLMClient,
@@ -328,15 +391,16 @@ async def ask_llm(
     queued_at: float | None = None,
     temperature: float = 0.3,
     prefix: str = "",
+    feedback: bool = False,
+    thinking_notice: Message | None = None,
 ) -> str | None:
-    """Показывает «печатает», дёргает модель, логирует ответ с длительностью и отвечает.
-
-    Заглушку «Оракул размышляет» отправляет и удаляет middleware — до и после
-    вызова этого хендлера, поэтому здесь её нет.
+    """Дёргает модель и отвечает потоково: первый токен убирает заглушку
+    «размышляет», затем создаётся черновик и правится по мере прихода кусков
+    (не чаще раза в STREAM_EDIT_INTERVAL — лимиты правок Telegram).
 
     duration_ms — чистое время inference; total_ms — от поступления запроса
     (постановки в очередь) до готовности ответа. Возвращает отправленный текст
-    или None, если модель ответила ошибкой."""
+    или None, если модель ответила ошибкой и ничего не успела."""
     author = message.from_user
     cache_text = user_text
     if author is not None:
@@ -361,33 +425,48 @@ async def ask_llm(
         user_text = user_text[:max_chars] + "\n…(входной текст обрезан)"
 
     started = time.monotonic()
+    parts: list[str] = []
+    stream_target: Message | None = None
+    last_edit_at = 0.0
+    stream_error: LLMError | None = None
     try:
-        answer = await llm.chat(
+        async for delta in llm.chat_stream(
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_text},
             ],
             temperature=temperature,
-        )
+        ):
+            parts.append(delta)
+            if stream_target is None:
+                await delete_thinking_notice(thinking_notice)
+                stream_target = await message.answer(STREAM_PLACEHOLDER)
+            now = time.monotonic()
+            if now - last_edit_at >= STREAM_EDIT_INTERVAL:
+                last_edit_at = now
+                await _edit_stream_preview(stream_target, "".join(parts))
     except LLMError as exc:
+        stream_error = exc
+
+    if stream_error is not None and not parts:
         duration_ms = (time.monotonic() - started) * 1000
         log_message_event(
             message,
             config,
             "out",
-            f"Ошибка модели: {exc}",
+            f"Ошибка модели: {stream_error}",
             duration_ms=duration_ms,
             status="error",
             total_ms=_elapsed_ms(queued_at),
         )
-        await _answer_chunk(message, f"⚡ Модель не ответила: {exc}")
+        await _answer_chunk(message, f"⚡ Модель не ответила: {stream_error}")
         return None
 
     duration_ms = (time.monotonic() - started) * 1000
-    cleaned = clean_answer(answer)
-    if author is not None and cleaned:
-        RESPONSE_CACHE.set(author.id, system_prompt, cache_text, cleaned)
+    cleaned = clean_answer("".join(parts))
     sent = prefix + cleaned if cleaned else "Модель вернула пустой ответ."
+    if author is not None and parts and cleaned:
+        RESPONSE_CACHE.set(author.id, system_prompt, cache_text, cleaned)
     log_message_event(
         message,
         config,
@@ -397,7 +476,14 @@ async def ask_llm(
         status="ok",
         total_ms=_elapsed_ms(queued_at),
     )
-    await send_long(message, sent)
+    if stream_target is not None:
+        markup = feedback_keyboard(stream_target.message_id) if feedback else None
+        chunks = split_for_telegram(sent)
+        await _edit_final(message, stream_target, chunks[0], markup)
+        for chunk in chunks[1:]:
+            await _answer_chunk(message, chunk)
+    else:
+        await send_long(message, sent)
     return sent
 
 
@@ -451,6 +537,7 @@ async def apply_intents(
     wants_remember: bool = False,
     me_id: int | None = None,
     queued_at: float | None = None,
+    thinking_notice: Message | None = None,
 ) -> None:
     """Выполняет распознанные действия: запомнить факт, поднять мудрость и/или суммаризовать."""
     author = message.from_user
@@ -481,6 +568,7 @@ async def apply_intents(
         source,
         queued_at=queued_at,
         prefix=_summary_prefix(count),
+        thinking_notice=thinking_notice,
     )
 
 
@@ -530,6 +618,7 @@ async def on_summarize(
     llm: LLMClient,
     config: Config,
     queued_at: float | None = None,
+    thinking_notice: Message | None = None,
 ) -> None:
     log_message_event(message, config, "in", message.text or "")
     source, count = parse_sum_command(message)
@@ -554,6 +643,7 @@ async def on_summarize(
         source,
         queued_at=queued_at,
         prefix=_summary_prefix(history_total),
+        thinking_notice=thinking_notice,
     )
 
 
@@ -613,6 +703,7 @@ async def on_predict(
     llm: LLMClient,
     config: Config,
     queued_at: float | None = None,
+    thinking_notice: Message | None = None,
 ) -> None:
     """Команда /предсказание: одно ироничное предсказание на день; в тот же день — из кэша."""
     log_message_event(message, config, "in", message.text or "")
@@ -634,6 +725,7 @@ async def on_predict(
         "Предскажи на сегодня.",
         queued_at=queued_at,
         temperature=0.7,
+        thinking_notice=thinking_notice,
     )
     if sent is not None:
         PREDICTION_CACHE[cache_key] = sent
@@ -645,6 +737,7 @@ async def on_think(
     llm: LLMClient,
     config: Config,
     queued_at: float | None = None,
+    thinking_notice: Message | None = None,
 ) -> None:
     """Команда /подумай <вопрос>: размышляет вслух и отвечает по сути."""
     log_message_event(message, config, "in", message.text or "")
@@ -666,6 +759,7 @@ async def on_think(
         question,
         queued_at=queued_at,
         temperature=max(temperature, 0.5),
+        thinking_notice=thinking_notice,
     )
 
 
@@ -677,6 +771,7 @@ async def on_plain_text(
     me_id: int,
     me_username: str,
     queued_at: float | None = None,
+    thinking_notice: Message | None = None,
 ) -> None:
     """Свободный текст: пишем в БД; в историю — если не распознано действие. Отвечаем в личке, в группе — по упоминанию или на ответ. История инъектируется в промпт (и в личке, и в группе) только если сообщение непонятно без контекста (анафоры): самодостаточные вопросы уходят модели без истории, чтобы она не примешивала её к ответу."""
     text = message.text or ""
@@ -694,7 +789,7 @@ async def on_plain_text(
     if has_intents:
         await apply_intents(
             message, llm, config, wants_summary, wants_wisdom, wants_remember,
-            me_id=me_id, queued_at=queued_at,
+            me_id=me_id, queued_at=queued_at, thinking_notice=thinking_notice,
         )
         return
     author = message.from_user
@@ -716,8 +811,37 @@ async def on_plain_text(
                 "используй только чтобы понять его смысл."
             )
     await ask_llm(
-        message, llm, config, system_prompt, user_text, queued_at=queued_at, temperature=temperature
+        message, llm, config, system_prompt, user_text, queued_at=queued_at,
+        temperature=temperature, feedback=True, thinking_notice=thinking_notice,
     )
+
+
+@router.callback_query(F.data.startswith("fb:"))
+async def on_feedback(callback: CallbackQuery, config: Config) -> None:
+    """Кнопка 👍/👎: сохраняет оценку ответа вместе с текстом и убирает кнопки."""
+    parsed = _parse_feedback_data(callback.data or "")
+    author = callback.from_user
+    message = callback.message
+    if parsed is None or author is None or message is None:
+        await callback.answer()
+        return
+    rating, msg_id = parsed
+    added = storage.add_feedback(
+        config.db_path,
+        user_id=author.id,
+        chat_id=message.chat.id,
+        msg_id=msg_id,
+        rating=rating,
+        answer_text=message.text or "",
+    )
+    if added is None:
+        await callback.answer("Твоя оценка этого ответа уже учтена")
+    else:
+        await callback.answer("Записал — учту")
+    try:
+        await message.edit_reply_markup()
+    except TelegramAPIError:
+        pass
 
 
 @router.message(F.sticker)

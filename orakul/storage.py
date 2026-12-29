@@ -405,3 +405,40 @@ def clear_user_facts(db_path: str, user_id: int) -> int:
         return cursor.rowcount
     finally:
         conn.close()
+
+
+def add_feedback(
+    db_path: str,
+    *,
+    user_id: int,
+    chat_id: int,
+    msg_id: int,
+    rating: str,
+    answer_text: str = "",
+) -> int | None:
+    """Сохраняет оценку ответа (up/down) вместе с текстом; None, если юзер
+    уже голосовал за этот ответ."""
+    conn = connect(db_path)
+    try:
+        existing = conn.execute(
+            "SELECT 1 FROM feedback WHERE user_id = ? AND msg_id = ?",
+            (user_id, msg_id),
+        ).fetchone()
+        if existing is not None:
+            return None
+        cursor = conn.execute(
+            "INSERT INTO feedback (ts, user_id, chat_id, msg_id, rating, answer_text) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                time.time(),
+                user_id,
+                chat_id,
+                msg_id,
+                rating,
+                answer_text[:MAX_TEXT_CHARS],
+            ),
+        )
+        conn.commit()
+        return cursor.lastrowid
+    finally:
+        conn.close()

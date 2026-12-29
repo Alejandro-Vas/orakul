@@ -22,7 +22,7 @@ from bot.handlers import (
     on_summarize,
     on_think,
 )
-from tests.test_ask_llm import FakeBot, FakeLLM
+from tests.test_ask_llm import FakeBot, FakeLLM, FakeStreamMessage
 from orakul import storage
 from orakul.config import Config
 
@@ -36,9 +36,15 @@ class IntentMessage:
         self.text = text
         self.reply_to_message = reply_to
         self.answers = []
+        self.edited = None
+        self.last_reply_markup = None
+        self._next_id = 200
 
     async def answer(self, text, reply_markup=None):
         self.answers.append(text)
+        self.last_reply_markup = reply_markup
+        self._next_id += 1
+        return FakeStreamMessage(self, self._next_id)
 
 
 def make_config(db_path: str) -> Config:
@@ -97,7 +103,7 @@ class ApplyIntentsTest(unittest.TestCase):
         llm = FakeLLM(answer="выжимка")
         asyncio.run(apply_intents(message, llm, self.config, True, False, me_id=7))
         self.assertEqual(llm.last_user_content, "длинный исходный текст")
-        self.assertEqual(message.answers, ["выжимка"])
+        self.assertEqual(message.edited, "выжимка")
 
     def test_reply_to_bot_message_summarizes_chat_history(self):
         history.CHAT_HISTORY[1] = deque(["а", "б", "в"], maxlen=history.HISTORY_LIMIT)
@@ -107,9 +113,8 @@ class ApplyIntentsTest(unittest.TestCase):
         )
         llm = FakeLLM(answer="выжимка")
         asyncio.run(apply_intents(message, llm, self.config, True, False, me_id=7))
-        self.assertEqual(len(message.answers), 1)
-        self.assertTrue(any(message.answers[0].startswith(i) for i in SUMMARY_INTROS))
-        self.assertIn("3 сообщения:", message.answers[0])
+        self.assertTrue(any(message.edited.startswith(i) for i in SUMMARY_INTROS))
+        self.assertIn("3 сообщения:", message.edited)
         self.assertEqual(llm.last_user_content, "а\nб\nв")
 
     def test_summary_from_history_gets_intro_with_count(self):
@@ -117,9 +122,8 @@ class ApplyIntentsTest(unittest.TestCase):
         message = IntentMessage("перескажи")
         llm = FakeLLM(answer="выжимка")
         asyncio.run(apply_intents(message, llm, self.config, True, False))
-        self.assertEqual(len(message.answers), 1)
-        self.assertTrue(any(message.answers[0].startswith(i) for i in SUMMARY_INTROS))
-        self.assertIn("3 сообщения:", message.answers[0])
+        self.assertTrue(any(message.edited.startswith(i) for i in SUMMARY_INTROS))
+        self.assertIn("3 сообщения:", message.edited)
         self.assertTrue(llm.last_user_content.startswith("а\nб\nв"))
 
     def test_summary_without_source_asks_to_clarify(self):
@@ -188,7 +192,7 @@ class PlainTextIntentsTest(unittest.TestCase):
         llm = FakeLLM(answer="отвечаю")
         asyncio.run(on_plain_text(message, llm, self.config, me_id=7, me_username="orakul_bot"))
         self.assertEqual(history.history_text(1, 100), "Александр В: привет, как дела?")
-        self.assertEqual(message.answers, ["отвечаю"])
+        self.assertEqual(message.edited, "отвечаю")
 
     def test_intent_logged_to_db(self):
         message = IntentMessage("стань мудрее")
@@ -374,16 +378,15 @@ class SummarizeIntroTest(unittest.TestCase):
         message = IntentMessage("/sum")
         llm = FakeLLM(answer="выжимка")
         asyncio.run(on_summarize(message, llm, self.config))
-        self.assertEqual(len(message.answers), 1)
-        self.assertTrue(any(message.answers[0].startswith(i) for i in SUMMARY_INTROS))
-        self.assertIn("2 сообщения:", message.answers[0])
+        self.assertTrue(any(message.edited.startswith(i) for i in SUMMARY_INTROS))
+        self.assertIn("2 сообщения:", message.edited)
         self.assertEqual(llm.last_user_content, "а\nб")
 
     def test_sum_text_argument_has_no_intro(self):
         message = IntentMessage("/sum вот текст")
         llm = FakeLLM(answer="выжимка")
         asyncio.run(on_summarize(message, llm, self.config))
-        self.assertEqual(message.answers, ["выжимка"])
+        self.assertEqual(message.edited, "выжимка")
         self.assertEqual(llm.last_user_content, "вот текст")
 
 
@@ -413,7 +416,7 @@ class PredictionTest(unittest.TestCase):
         second = IntentMessage("/предсказание")
         asyncio.run(on_predict(second, llm, self.config))
         self.assertEqual(llm.calls, 1)
-        self.assertEqual(second.answers, first.answers)
+        self.assertEqual(second.answers, [first.edited])
 
     def test_prediction_cache_is_per_day(self):
         llm = FakeLLM(answer="прогноз дня")
@@ -455,7 +458,7 @@ class PredictionTest(unittest.TestCase):
         llm._answer = "теперь прогноз"
         second = IntentMessage("/предсказание")
         asyncio.run(on_predict(second, llm, self.config))
-        self.assertEqual(second.answers, ["теперь прогноз"])
+        self.assertEqual(second.edited, "теперь прогноз")
         self.assertEqual(llm.calls, 1)
 
 

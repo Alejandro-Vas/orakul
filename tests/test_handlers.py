@@ -8,8 +8,10 @@ from bot.handlers import (
     SUMMARY_INTROS,
     _facts_word,
     _messages_word,
+    _parse_feedback_data,
     _summary_prefix,
     facts_block,
+    feedback_keyboard,
     parse_sum_command,
 )
 
@@ -103,6 +105,24 @@ class FactsBlockTest(unittest.TestCase):
         block = facts_block(facts)
         self.assertEqual(block.count("- факт-"), MAX_FACTS_IN_PROMPT)
         self.assertNotIn(f"факт-{MAX_FACTS_IN_PROMPT}", block)
+
+
+class FeedbackDataTest(unittest.TestCase):
+    def test_parses_valid_data(self):
+        self.assertEqual(_parse_feedback_data("fb:up:123"), ("up", 123))
+        self.assertEqual(_parse_feedback_data("fb:down:7"), ("down", 7))
+
+    def test_rejects_broken_data(self):
+        broken = ("fb:sideways:1", "fb:up:abc", "up:123", "fb:up", "fb:up:1:2", "", "fb::5")
+        for data in broken:
+            self.assertIsNone(_parse_feedback_data(data))
+
+
+class FeedbackKeyboardTest(unittest.TestCase):
+    def test_keyboard_has_up_and_down_buttons(self):
+        markup = feedback_keyboard(55)
+        buttons = markup.inline_keyboard[0]
+        self.assertEqual([b.callback_data for b in buttons], ["fb:up:55", "fb:down:55"])
 
 
 if __name__ == "__main__":

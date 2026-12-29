@@ -1,5 +1,6 @@
 """Персистентная история чатов: JSON на диске, переживает рестарт."""
 import json
+import os
 from collections import deque
 from pathlib import Path
 
@@ -14,10 +15,13 @@ CHAT_HISTORY: dict[int, deque[str]] = {}
 
 
 def save_history() -> None:
-    """Сохраняет историю чатов на диск."""
+    """Сохраняет историю чатов на диск атомарно: temp-файл затем replace —
+    при падении во время записи предыдущая версия остаётся целой."""
     payload = {str(chat_id): list(lines) for chat_id, lines in CHAT_HISTORY.items()}
     HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
-    HISTORY_PATH.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    tmp_path = HISTORY_PATH.with_name(HISTORY_PATH.name + ".tmp")
+    tmp_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp_path, HISTORY_PATH)
 
 
 def load_history() -> None:

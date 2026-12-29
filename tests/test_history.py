@@ -77,6 +77,18 @@ class AddToHistoryTest(unittest.TestCase):
         ))
         self.assertIsNone(history_text(7, 10))
 
+    def test_save_writes_valid_json(self):
+        import json
+
+        add_to_history(make_message("привет"))
+        payload = json.loads(history.HISTORY_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(payload["7"], ["Вася: привет"])
+
+    def test_save_leaves_no_temp_file(self):
+        add_to_history(make_message("привет"))
+        leftovers = [p for p in Path(self.tmp.name).iterdir() if p.name.endswith(".tmp")]
+        self.assertEqual(leftovers, [])
+
 
 if __name__ == "__main__":
     unittest.main()

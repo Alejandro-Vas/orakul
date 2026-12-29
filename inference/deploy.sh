@@ -5,10 +5,24 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 sudo "$ROOT/inference/backup.sh"
 
+CRON_LINE="15 3 * * * $ROOT/inference/backup.sh"
+if ! crontab -l 2>/dev/null | grep -Fq "inference/backup.sh"; then
+    (crontab -l 2>/dev/null; echo "$CRON_LINE") | crontab -
+    echo "Cron-бэкап установлен: $CRON_LINE"
+fi
+
 if [ ! -x "$ROOT/.venv/bin/python" ]; then
     python3 -m venv "$ROOT/.venv"
 fi
 "$ROOT/.venv/bin/pip" install -q -r "$ROOT/requirements.txt"
+
+LLM_SERVICE=/etc/systemd/system/orakul-llm.service
+if ! cmp -s "$ROOT/inference/orakul-llm.service" "$LLM_SERVICE"; then
+    sudo cp "$ROOT/inference/orakul-llm.service" "$LLM_SERVICE"
+    sudo systemctl daemon-reload
+    sudo systemctl restart orakul-llm
+    echo "orakul-llm.service обновлён и перезапущен"
+fi
 
 sudo systemctl restart orakul-bot orakul-dashboard
 
@@ -20,18 +34,19 @@ LLM_URL="${LLM_BASE_URL:-http://127.0.0.1:8080}"
 
 check() {
     local url="$1"
-    for _ in $(seq 1 30); do
+    local tries="${2:-30}"
+    for _ in $(seq 1 "$tries"); do
         if curl -sf "$url" >/dev/null 2>&1; then
             return 0
         fi
         sleep 1
     done
-    echo "FAIL: $url не ответил за 30 секунд"
+    echo "FAIL: $url не ответил за $tries секунд"
     exit 1
 }
 
 sleep 3
 check "http://127.0.0.1:${DASH_PORT}/healthz"
-check "${LLM_URL%/}/health"
+check "${LLM_URL%/}/health" 90
 
 echo "Деплой завершён: дашборд и модель живы."

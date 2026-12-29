@@ -1,4 +1,4 @@
-"""Тесты ask_llm: логирование длительности и статуса ответа модели."""
+"""Тесты ask_llm: потоковый ответ, логирование длительности и статуса модели."""
 import asyncio
 import tempfile
 import time
@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 from aiogram.exceptions import TelegramRetryAfter
 
-from bot.handlers import RESPONSE_CACHE, _answer_chunk, ask_llm
+from bot.handlers import RESPONSE_CACHE, STREAM_PLACEHOLDER, _answer_chunk, ask_llm
 from orakul import storage
 from orakul.config import Config
 from orakul.llm import LLMError
@@ -23,6 +23,19 @@ class FakeBot:
         pass
 
 
+class FakeStreamMessage:
+    def __init__(self, owner, message_id):
+        self._owner = owner
+        self.message_id = message_id
+
+    async def edit_text(self, text, reply_markup=None):
+        self._owner.edited = text
+        self._owner.last_reply_markup = reply_markup
+
+    async def delete(self):
+        self._owner.deleted = True
+
+
 class FakeMessage:
     def __init__(self):
         self.bot = FakeBot()
@@ -33,20 +46,33 @@ class FakeMessage:
         self.answers = []
         self.last_reply_markup = None
         self.edited = None
+        self.deleted = False
+        self._next_id = 200
 
     async def answer(self, text, reply_markup=None):
         self.answers.append(text)
         self.last_reply_markup = reply_markup
+        self._next_id += 1
+        return FakeStreamMessage(self, self._next_id)
 
     async def edit_text(self, text, reply_markup=None):
         self.edited = text
         self.last_reply_markup = reply_markup
 
 
+class FakeNotice:
+    def __init__(self):
+        self.deleted = False
+
+    async def delete(self):
+        self.deleted = True
+
+
 class FakeLLM:
-    def __init__(self, answer="", error=None):
+    def __init__(self, answer="", error=None, error_after=None):
         self._answer = answer
         self._error = error
+        self._error_after = error_after
         self.last_user_content = None
         self.last_system_content = None
         self.last_temperature = None
@@ -60,6 +86,19 @@ class FakeLLM:
         self.last_user_content = messages[-1]["content"]
         self.last_temperature = kwargs.get("temperature")
         return self._answer
+
+    async def chat_stream(self, messages, **kwargs):
+        if self._error is not None and self._error_after is None:
+            raise self._error
+        self.calls += 1
+        self.last_system_content = messages[0]["content"]
+        self.last_user_content = messages[-1]["content"]
+        self.last_temperature = kwargs.get("temperature")
+        chunks = [self._answer[i:i + 20] for i in range(0, len(self._answer), 20)]
+        for index, chunk in enumerate(chunks):
+            if self._error_after is not None and index == self._error_after:
+                raise self._error
+            yield chunk
 
 
 def make_config(db_path: str) -> Config:
@@ -90,11 +129,11 @@ class AskLlmTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def _ask(self, llm, text="вопрос", queued_at=None):
+    def _ask(self, llm, text="вопрос", queued_at=None, **kwargs):
         message = FakeMessage()
         config = make_config(self.db)
         asyncio.run(
-            ask_llm(message, llm, config, ANSWER_SYSTEM, text, queued_at=queued_at)
+            ask_llm(message, llm, config, ANSWER_SYSTEM, text, queued_at=queued_at, **kwargs)
         )
         return message
 
@@ -103,16 +142,21 @@ class AskLlmTest(unittest.TestCase):
             self.db, direction="in", chat_id=1, text="вопрос", user_id=42, msg_id=100
         )
 
-    def test_logs_ok_with_duration(self):
+    def test_streams_via_placeholder_and_final_edit(self):
         self._seed_question()
         message = self._ask(FakeLLM(answer="привет **мир**"))
+        self.assertEqual(message.answers[0], STREAM_PLACEHOLDER)
+        self.assertEqual(message.edited, "привет мир")
+
+    def test_logs_ok_with_duration(self):
+        self._seed_question()
+        self._ask(FakeLLM(answer="привет **мир**"))
         rows = storage.query_logs(self.db)
         self.assertEqual(len(rows), 1)
         answer = rows[0]["answer"]
         self.assertEqual(answer["status"], "ok")
         self.assertGreaterEqual(answer["duration_ms"], 0)
         self.assertIsNone(answer["total_ms"])
-        self.assertEqual(message.answers, ["привет мир"])
 
     def test_logs_total_ms_from_queue_arrival(self):
         self._seed_question()
@@ -131,6 +175,30 @@ class AskLlmTest(unittest.TestCase):
         self.assertIn("сервер упал", answer["text"])
         self.assertEqual(message.answers, ["⚡ Модель не ответила: сервер упал"])
 
+    def test_midstream_error_finalizes_partial_answer(self):
+        self._seed_question()
+        answer = "первый кусок и второй кусок"
+        llm = FakeLLM(answer=answer, error=LLMError("обрыв соединения"), error_after=1)
+        message = self._ask(llm)
+        self.assertEqual(message.edited, answer[:20])
+        rows = storage.query_logs(self.db)
+        self.assertEqual(rows[0]["answer"]["status"], "ok")
+
+    def test_thinking_notice_deleted_on_first_token(self):
+        self._seed_question()
+        notice = FakeNotice()
+        self._ask(FakeLLM(answer="ок"), thinking_notice=notice)
+        self.assertTrue(notice.deleted)
+
+    def test_feedback_keyboard_attached_to_stream_target(self):
+        self._seed_question()
+        message = self._ask(FakeLLM(answer="ок"), feedback=True)
+        markup = message.last_reply_markup
+        self.assertIsNotNone(markup)
+        callbacks = [button.callback_data for button in markup.inline_keyboard[0]]
+        self.assertEqual(callbacks[0], "fb:up:201")
+        self.assertEqual(callbacks[1], "fb:down:201")
+
     def test_truncates_long_input(self):
         llm = FakeLLM(answer="ок")
         self._ask(llm, text="очень-очень-очень-длинный входной текст")
@@ -141,7 +209,8 @@ class AskLlmTest(unittest.TestCase):
         first = self._ask(llm, text="что сулит завтра?")
         second = self._ask(llm, text="что сулит завтра?")
         self.assertEqual(llm.calls, 1)
-        self.assertEqual(second.answers, first.answers)
+        self.assertEqual(first.edited, "шар отвечает одинаково")
+        self.assertEqual(second.answers, ["шар отвечает одинаково"])
 
     def test_case_insensitive_request_hits_cache(self):
         llm = FakeLLM(answer="то же")
@@ -150,9 +219,9 @@ class AskLlmTest(unittest.TestCase):
         self.assertEqual(llm.calls, 1)
 
     def test_custom_temperature_reaches_llm(self):
-        llm = FakeLLM(answer="ок")
         message = FakeMessage()
         config = make_config(self.db)
+        llm = FakeLLM(answer="ок")
         asyncio.run(
             ask_llm(message, llm, config, ANSWER_SYSTEM, "вопрос", temperature=0.6)
         )

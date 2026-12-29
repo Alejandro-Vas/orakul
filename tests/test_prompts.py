@@ -1,5 +1,6 @@
 """Тесты промпта ответа: ротация примеров и правила персоны."""
 import unittest
+from datetime import date
 
 from orakul.prompts import ANSWER_EXAMPLES, ANSWER_SYSTEM, answer_system
 
@@ -40,6 +41,11 @@ class AnswerSystemTest(unittest.TestCase):
         self.assertIn("не выдумывай сцену", ANSWER_SYSTEM)
         self.assertIn("один раз и к месту", ANSWER_SYSTEM)
         self.assertIn("помогай по существу", ANSWER_SYSTEM)
+
+    def test_answer_system_carries_today_date(self):
+        prompt = answer_system("x")
+        self.assertIn("Сегодня:", prompt)
+        self.assertIn(date.today().strftime("%d.%m.%Y"), prompt)
 
 
 if __name__ == "__main__":

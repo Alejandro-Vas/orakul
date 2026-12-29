@@ -497,5 +497,42 @@ class UserFactsTest(unittest.TestCase):
         self.assertEqual(storage.get_user_facts(self.db, 2), ["юзер 2"])
 
 
+class FeedbackTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = str(Path(self.tmp.name) / "test.db")
+        storage.init_db(self.db)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_add_feedback_returns_id(self):
+        added = storage.add_feedback(
+            self.db, user_id=1, chat_id=2, msg_id=3, rating="up", answer_text="привет"
+        )
+        self.assertIsNotNone(added)
+
+    def test_duplicate_vote_returns_none(self):
+        storage.add_feedback(self.db, user_id=1, chat_id=2, msg_id=3, rating="up")
+        again = storage.add_feedback(self.db, user_id=1, chat_id=2, msg_id=3, rating="down")
+        self.assertIsNone(again)
+
+    def test_different_user_can_vote_same_answer(self):
+        storage.add_feedback(self.db, user_id=1, chat_id=2, msg_id=3, rating="up")
+        other = storage.add_feedback(self.db, user_id=2, chat_id=2, msg_id=3, rating="down")
+        self.assertIsNotNone(other)
+
+    def test_answer_text_truncated(self):
+        storage.add_feedback(
+            self.db, user_id=1, chat_id=2, msg_id=3, rating="up", answer_text="x" * 3000
+        )
+        conn = sqlite3.connect(self.db)
+        try:
+            row = conn.execute("SELECT answer_text FROM feedback").fetchone()
+        finally:
+            conn.close()
+        self.assertEqual(len(row[0]), storage.MAX_TEXT_CHARS)
+
+
 if __name__ == "__main__":
     unittest.main()
