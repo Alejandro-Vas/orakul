@@ -2,7 +2,13 @@
 import unittest
 from datetime import date
 
-from orakul.prompts import ASK_SYSTEM, ANSWER_EXAMPLES, ANSWER_SYSTEM, answer_system
+from orakul.prompts import (
+    ASK_SYSTEM,
+    ANSWER_EXAMPLES,
+    ANSWER_SYSTEM,
+    EXTRACT_FACTS_SYSTEM,
+    answer_system,
+)
 
 
 class AnswerSystemTest(unittest.TestCase):
@@ -45,6 +51,11 @@ class AnswerSystemTest(unittest.TestCase):
     def test_ask_system_rules_present(self):
         self.assertIn("фрагмент переписки", ASK_SYSTEM)
         self.assertIn("не обсуждали", ASK_SYSTEM)
+
+    def test_extract_facts_system_forbids_behavior_observations(self):
+        self.assertIn("поведенческие наблюдения", EXTRACT_FACTS_SYSTEM)
+        self.assertIn("догадки", EXTRACT_FACTS_SYSTEM)
+        self.assertIn("пусто", EXTRACT_FACTS_SYSTEM)
 
     def test_answer_system_carries_today_date(self):
         prompt = answer_system("x")
