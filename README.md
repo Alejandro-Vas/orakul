@@ -272,6 +272,9 @@ Watchdog (`inference/watchdog.sh`, systemd-таймер раз в минуту) 
 `orakul-llm`, `orakul-dashboard`, `orakul-bot`: упавшие сервисы перезапускает,
 на problems не пингует мониторинг. Внешний контроль — `WATCHDOG_PING_URL`
 (healthchecks.io push-проверка) в `.env`: пропуск пингов = тревога.
+RAM-страж: если swap модели превышает `ORAKUL_LLM_SWAP_MB` (по умолчанию
+2500 МБ — машина уходит в трэшинг, ответы замедляются), watchdog
+перезапускает `orakul-llm` не чаще раза `ORAKUL_GUARD_COOLDOWN_MIN` минут.
 
 Контроль качества после правок промптов или модели — персона-регресс
 (`inference/regress.py`): 20 фиксированных промптов против живой модели,
