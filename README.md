@@ -314,8 +314,8 @@ LLM_BASE_URL=http://127.0.0.1:8082 .venv/bin/python inference/regress.py
 ```
 
 ### Фаза 2 — файнтюн (LoRA)
-- Скрипт `finetune.py`, локально: MacBook Pro M2 Pro / 16 ГБ → `Qwen2.5-1.5B-Instruct`
-  или `Qwen3.5-4B` (bf16, MPS, gradient checkpointing).
+- Скрипт `finetune.py`, локально (MPS/CPU) → `Qwen2.5-1.5B-Instruct`
+  или `Qwen3.5-4B` (bf16, gradient checkpointing).
 - Гиперпараметры: `r=16`, `alpha=32`, `lr=1.5e-4`, 2–3 эпохи, `max_len=1024`,
   batch 1 × accumulation 8.
 - Если locally затянется — альтернатива: Colab/Kaggle (бесплатный T4) или аренда GPU.
@@ -339,4 +339,4 @@ LLM_BASE_URL=http://127.0.0.1:8082 .venv/bin/python inference/regress.py
   В модель стиль «зашивается» файнтюном на данных, написанных в этом стиле.
 - Модель на VPS своя (эксперимент), внешний API используется только как учитель для данных.
 - Учитель генерации данных — внешний OpenAI-совместимый API (конфиг в `.env`);
-  файнтюн локально (M2 Pro, 16 ГБ), модель 1.5B или 4B. Внешнее железо не используется — только completions.
+  файнтюн локально, модель 1.5B или 4B. Внешнее железо не используется — только completions.
