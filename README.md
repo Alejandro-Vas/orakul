@@ -89,8 +89,8 @@ Telegram ⇄ bot (aiogram 3, polling) ──HTTP──> llama.cpp server (OpenAI
 | Файл | Назначение |
 | --- | --- |
 | `cli.py` | локальный чат без Telegram: вопросы, `/sum`, `/temp` |
-| `data/generate_dataset.py` | генерация датасета через учителя (vLLM API, :130) |
-| `finetune.py` | LoRA-файнтюн Qwen2.5, локально (MPS/CPU) |
+| `data/generate_dataset.py` | генерация датасета через учителя (внешний API) |
+| `finetune.py` | LoRA-файнтюн Qwen, локально (MPS/CPU) |
 | `export_gguf.py` | merge LoRA → GGUF (f16) → квант Q4_K_M для llama-server |
 | `orakul/config.py` | конфиг из `.env` |
 | `orakul/llm.py` | async-клиент OpenAI-совместимого API |
@@ -296,8 +296,8 @@ LLM_BASE_URL=http://127.0.0.1:8082 .venv/bin/python inference/regress.py
 - Записать результаты — это точка отсчёта.
 
 ### Фаза 1 — данные
-- Скрипт `data/generate_dataset.py`, учитель — vLLM API `:130` (qwen3.8-27b,
-  reasoning-модель; генерация с `enable_thinking=False` — быстрее и без пустых ответов).
+- Скрипт `data/generate_dataset.py`, учитель — внешний OpenAI-совместимый API
+  (адрес и модель задаются в `.env`).
 - Два типа примеров: вопрос→ответ (юмор + факты) и чат→саммари
   (синтетические диалоги; автофильтры: русский язык, длина, все времена источника в саммари).
 - Golden-набор (`--mode golden`) — ручная вычитка, затем полный (`--mode full --count 600`).
@@ -313,11 +313,9 @@ LLM_BASE_URL=http://127.0.0.1:8082 .venv/bin/python inference/regress.py
 ]}
 ```
 
-- Holdout 10–15% отложить, не обучаться на нём.
-
 ### Фаза 2 — файнтюн (LoRA)
 - Скрипт `finetune.py`, локально: MacBook Pro M2 Pro / 16 ГБ → `Qwen2.5-1.5B-Instruct`
-  (bf16, MPS, gradient checkpointing).
+  или `Qwen3.5-4B` (bf16, MPS, gradient checkpointing).
 - Гиперпараметры: `r=16`, `alpha=32`, `lr=1.5e-4`, 2–3 эпохи, `max_len=1024`,
   batch 1 × accumulation 8.
 - Если locally затянется — альтернатива: Colab/Kaggle (бесплатный T4) или аренда GPU.
@@ -340,5 +338,5 @@ LLM_BASE_URL=http://127.0.0.1:8082 .venv/bin/python inference/regress.py
 - Персона — с юмором; стиль крутится промптом (`orakul/prompts.py`) без обучения.
   В модель стиль «зашивается» файнтюном на данных, написанных в этом стиле.
 - Модель на VPS своя (эксперимент), внешний API используется только как учитель для данных.
-- Учитель генерации данных: vLLM API `:130` (qwen3.8-27b); файнтюн локально (M2 Pro, 16 ГБ),
-  модель 1.5B. Внешнее железо не используется — только completions.
+- Учитель генерации данных — внешний OpenAI-совместимый API (конфиг в `.env`);
+  файнтюн локально (M2 Pro, 16 ГБ), модель 1.5B или 4B. Внешнее железо не используется — только completions.
