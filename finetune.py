@@ -1,4 +1,4 @@
-"""LoRA-файнтюн Qwen2.5 на датасете data/train.jsonl (локальный запуск, MPS/CPU).
+"""LoRA-файнтюн Qwen на датасете data/train.jsonl (локальный запуск, MPS/CPU).
 
 Запуск:
     .venv/bin/python finetune.py                     # 1.5B, 2 эпохи (дефолт)
@@ -20,6 +20,7 @@ OUT = ROOT / "out_lora"
 
 MODEL_IDS = {
     "1.5B": "Qwen/Qwen2.5-1.5B-Instruct",
+    "4B": "Qwen/Qwen3.5-4B",
 }
 
 
@@ -95,7 +96,7 @@ def find_latest_checkpoint(output_dir):
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="LoRA-файнтюн Qwen2.5")
+    parser = argparse.ArgumentParser(description="LoRA-файнтюн Qwen")
     parser.add_argument("--model-size", choices=sorted(MODEL_IDS), default="1.5B")
     parser.add_argument("--data", default=str(ROOT / "data" / "train.jsonl"))
     parser.add_argument("--epochs", type=float, default=2.0)
